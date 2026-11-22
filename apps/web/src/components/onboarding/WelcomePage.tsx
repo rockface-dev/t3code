@@ -44,7 +44,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { MOBILE_APP_URL } from "../../branding";
+import { MOBILE_APP_PUBLISHED, MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
@@ -336,7 +336,9 @@ export function WelcomePage({
                 )}
               </div>
             ) : null}
-            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+            {projectsOpen && showPhone && MOBILE_APP_PUBLISHED ? (
+              <PhoneSection environmentId={environmentId} />
+            ) : null}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {projectsOpen ? (
                 <span />
