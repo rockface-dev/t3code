@@ -11,8 +11,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
+import { MOBILE_APP_PUBLISHED } from "~/branding";
 import {
   CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
   ConnectOnboardingOptOutSchema,
@@ -118,7 +119,7 @@ function ConfiguredConnectOnboardingDialog() {
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
   const [exposeEnvironment, setExposeEnvironment] = useState(true);
-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
+  const [publishAgentActivity, setPublishAgentActivity] = useState(MOBILE_APP_PUBLISHED);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -161,7 +162,7 @@ function ConfiguredConnectOnboardingDialog() {
       setRequestedAccount(null);
       setPrefilledFromLinkState(false);
       setExposeEnvironment(true);
-      setPublishAgentActivity(true);
+      setPublishAgentActivity(MOBILE_APP_PUBLISHED);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -229,10 +230,15 @@ function ConfiguredConnectOnboardingDialog() {
     if (!ok) return;
     toastManager.add({
       type: "success",
-      title: gt`T3 Connect enabled`,
+      title:
+        exposeEnvironment || MOBILE_APP_PUBLISHED
+          ? gt`T3 Connect enabled`
+          : gt`Agent activity enabled`,
       description: exposeEnvironment
         ? gt`This environment is available to your other devices through T3 Connect.`
-        : gt`This environment publishes agent activity to your mobile clients.`,
+        : MOBILE_APP_PUBLISHED
+          ? gt`This environment publishes agent activity to your mobile clients.`
+          : undefined,
     });
     setStep("devices");
   };
@@ -342,7 +348,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
   devices: msg("Connect devices"),
 };
 
-function PublishStep({
+export function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
   requireDeviceApproval,
@@ -381,7 +387,11 @@ function PublishStep({
         />
         <OnboardingToggleRow
           title={gt`Publish agent activity`}
-          description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
+          description={
+            MOBILE_APP_PUBLISHED
+              ? gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`
+              : gt`Sends project and thread titles, model names and agent status to T3 Connect, which stores them for phone notifications. This build has no phone app yet, so you get none.`
+          }
           checked={publishAgentActivity}
           disabled={disabled}
           onCheckedChange={onPublishAgentActivityChange}
@@ -432,14 +442,18 @@ function OnboardingToggleRow({
   readonly disabled: boolean;
   readonly onCheckedChange: (enabled: boolean) => void;
 }) {
+  const descriptionId = useId();
   return (
     <div className="flex items-start justify-between gap-4 border-t border-border/60 px-4 py-3 first:border-t-0">
       <div className="min-w-0">
         <p className="text-sm font-medium">{title}</p>
-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+        <p id={descriptionId} className="mt-1 text-xs text-muted-foreground">
+          {description}
+        </p>
       </div>
       <Switch
         aria-label={title}
+        aria-describedby={descriptionId}
         checked={checked}
         disabled={disabled}
         onCheckedChange={onCheckedChange}

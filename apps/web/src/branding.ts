@@ -33,3 +33,7 @@ export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
 // Redirects to the App Store or Google Play to match the phone that opens it.
 export const MOBILE_APP_URL = "https://t3.codes/mobile";
+// This build's own mobile app isn't in the stores yet, and the store apps above don't connect to
+// this build's T3 Connect. While false, the store links, their QR codes, the Welcome page's phone
+// setup and the account's "Mobile clients" stay hidden, and "Publish agent activity" says so.
+export const MOBILE_APP_PUBLISHED = false;
