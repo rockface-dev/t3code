@@ -471,10 +471,16 @@ describe("t3 pair", () => {
           ]);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
+            // Fork: no npm package, so no `npx t3@<version>`; the hint installs that version.
+            const rendered = String(Cause.squash(exit.cause));
+            const baseDirArgs = ["--base-dir", baseDir];
+            const update = yield* resolveHostCliCommand("update", [...baseDirArgs, "0.0.45"]);
+            const pair = yield* resolveHostCliCommand("pair", baseDirArgs);
             assert.include(
-              String(Cause.squash(exit.cause)),
-              `t3@0.0.45 pair --base-dir ${baseDir}`,
+              rendered,
+              `Install the matching CLI with \`${update.command}\`, then pair again: \`${pair.command}\`.`,
             );
+            assert.notInclude(rendered, "npx");
           }
         }),
       "127.0.0.1",
