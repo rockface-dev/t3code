@@ -68,7 +68,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     name: "T3 Connect relay: links failing",
     description:
       "Share of POST /v1/client/environment-links (turning on T3 Connect) answering 5xx over 15 min. Healthy: median 11%, worst 75%. #16810: 87-96%.",
-    query: (dataset) => serverFailurePercent(dataset, LINK_ROUTE, 20),
+    query: (dataset) => serverFailurePercent(dataset, LINK_ROUTE, 3), // upstream: 20
     operator: "Above",
     threshold: 80,
     rangeMinutes: 15,
@@ -80,7 +80,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     name: "T3 Connect relay: tunnel recovery failing",
     description:
       "Share of host tunnel registration and recovery answering 5xx over 15 min. Hosts whose tunnel drops cannot come back. Healthy: median 4%, worst 52%. #16810: 83-94%.",
-    query: (dataset) => serverFailurePercent(dataset, TUNNEL_ROUTES, 200),
+    query: (dataset) => serverFailurePercent(dataset, TUNNEL_ROUTES, 3), // upstream: 200
     operator: "Above",
     threshold: 60,
     rangeMinutes: 15,
@@ -98,7 +98,8 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `| where name == "relay.environment_connector.connect"`,
         `| extend environment = tostring(['attributes.custom']['relay.environment_id'])`,
         `| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED})`,
-        `| project reachable_pct = iff(environments >= 1000, 100.0 * connected / environments, 100.0)`,
+        // Below 10 environments this only says whether our own hosts are on. Upstream: 1000.
+        `| project reachable_pct = iff(environments >= 10, 100.0 * connected / environments, 100.0)`,
       ].join("\n"),
     operator: "Below",
     threshold: 55,
@@ -116,10 +117,11 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `['${dataset}']`,
         `| where name in ("relay.apns_deliveries.process_signed_job", "relay.fcm.process")`,
         `| summarize total = count(), failed = countif(error == true)`,
-        `| project failure_pct = iff(total >= 100, 100.0 * failed / total, 0.0)`,
+        // Few jobs: one blip is already 10-33%, and one dead provider beside a working one is 50%. Upstream: 100 jobs, 10%.
+        `| project failure_pct = iff(total >= 3, 100.0 * failed / total, 0.0)`,
       ].join("\n"),
     operator: "Above",
-    threshold: 10,
+    threshold: 40,
     rangeMinutes: 15,
     triggerFromNRuns: 2,
   },
@@ -132,20 +134,21 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     query: (dataset) =>
       `['${dataset}']\n| where (${CLOUDFLARE_API} and ${STATUS} == 429) or name == "relay.cloudflare_api_pause.rejected"\n| summarize rate_limited = count()`,
     operator: "AboveOrEqual",
-    threshold: 500,
+    threshold: 20, // upstream: 500
     rangeMinutes: 10,
     triggerFromNRuns: 2,
   },
   {
     id: "RelayTrafficDroppedMonitor",
-    severity: "page",
+    severity: "warn", // upstream: page
     name: "T3 Connect relay: traffic dropped",
     description:
-      "Relay requests per 10 min collapsed: Worker down, broken deploy, or trace export stopped. Healthy minimum: ~69k.",
+      "No relay request in 24 h: Worker down, broken deploy, or trace export stopped. A small deployment is idle for hours, so only a whole day without a request counts, and it only warns.",
     query: (dataset) => `['${dataset}']\n| where kind == "server"\n| summarize requests = count()`,
     operator: "Below",
-    threshold: 10_000,
-    rangeMinutes: 10,
+    threshold: 1, // upstream: 10,000 per 10 min, paging
+    rangeMinutes: 1440,
+    intervalMinutes: 60,
     triggerFromNRuns: 2,
     alertOnNoData: true,
   },
@@ -158,7 +161,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     query: (dataset) =>
       `['${dataset}']\n| where (${CLOUDFLARE_API} and ${STATUS} == 429) or name == "relay.cloudflare_api_pause.rejected"\n| summarize rate_limited = count()`,
     operator: "AboveOrEqual",
-    threshold: 20,
+    threshold: 3, // upstream: 20
     rangeMinutes: 10,
     triggerFromNRuns: 2,
   },
@@ -168,7 +171,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     name: "T3 Connect relay: links degraded",
     description:
       "Share of links answering 5xx over 6 h, mostly 9 s deadline 504s from slow provisioning. Healthy days: 10-18%. Degraded days before #16810: 28-33%.",
-    query: (dataset) => serverFailurePercent(dataset, LINK_ROUTE, 100),
+    query: (dataset) => serverFailurePercent(dataset, LINK_ROUTE, 10), // upstream: 100
     operator: "Above",
     threshold: 20,
     rangeMinutes: 360,
@@ -264,7 +267,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     query: (dataset) =>
       `['${dataset}']\n| where ${SWEEP}\n| summarize failed = sum(${sweepCounter("failed")})`,
     operator: "Above",
-    threshold: 10,
+    threshold: 1, // upstream: 10
     rangeMinutes: 30,
     triggerFromNRuns: 2,
   },
@@ -463,6 +466,10 @@ export const RelayMonitoring = Effect.fn("RelayMonitoring")(function* (traces: A
       intervalMinutes: monitor.intervalMinutes ?? 5,
       rangeMinutes: monitor.rangeMinutes,
       triggerFromNRuns: monitor.triggerFromNRuns ?? 1,
+      // Axiom ignores triggerFromNRuns unless this is set too.
+      ...(monitor.triggerFromNRuns === undefined
+        ? {}
+        : { triggerAfterNPositiveResults: monitor.triggerFromNRuns }),
       alertOnNoData: monitor.alertOnNoData ?? false,
       notifierIds: Option.toArray(notifiers[monitor.severity]),
     });
