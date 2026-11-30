@@ -96,7 +96,7 @@ const mobileMonitors: ReadonlyArray<MobileMonitor> = [
     props: {
       type: "Threshold",
       operator: "AboveOrEqual",
-      threshold: 25,
+      threshold: 2, // upstream: 25
       rangeMinutes: 60,
       intervalMinutes: 15,
     },
@@ -134,6 +134,7 @@ const mobileMonitors: ReadonlyArray<MobileMonitor> = [
       rangeMinutes: 60,
       intervalMinutes: 15,
       alertOnNoData: true,
+      triggerAfterNPositiveResults: 2, // Axiom ignores triggerFromNRuns without it
       triggerFromNRuns: 2,
     },
   },
@@ -149,7 +150,7 @@ const mobileMonitors: ReadonlyArray<MobileMonitor> = [
         `| extend status = tostring(${field("attributes.relay.symbolication.status", "''")})`,
         `| where isnotempty(status) and status !in ('no_bundle_id', 'no_bundle_frames')`,
         `| summarize total = count(), minified = countif(status != 'symbolicated')`,
-        `| project minified_pct = iff(total >= 20, 100.0 * minified / total, 0.0)`,
+        `| project minified_pct = iff(total >= 2, 100.0 * minified / total, 0.0)`, // upstream: 20
       ].join("\n"),
     props: {
       type: "Threshold",
