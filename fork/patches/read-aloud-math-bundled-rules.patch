@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:39:46 -0600
+Subject: [PATCH] web: read-aloud math loads Speech Rule Engine's rules from
+ the bundle from the first load
+
+Intent: upstream bundles Speech Rule Engine's rule files so the engine never fetches them from its CDN, but sets its loader after importing `speech-rule-engine/mjs/common/system.js`, which starts the engine on import and can load `base` with whatever loader is set then: the default, cdn.jsdelivr.net. Name the bundled loader in `globalThis.SREfeature` (the engine's pre-import configuration, merged into every setup) before the import, so in the browsers the app supports the rules always come from the bundle. (The engine's legacy IE/Edge detection can still add jsDelivr scripts; those browsers are outside the app's targets.) Our sync sandbox refuses that host, which made `readAloudMath.browser.test.ts` hang and log an unhandled rejection.
+
+Kind: temporary. Drop it once upstream sets the loader before the import (its own comment already intends that).
+
+Check: apps/web/src/speech/readAloudMath.browser.test.ts passes in the sandbox, whose proxy refuses cdn.jsdelivr.net (before: hangs 15 s, "Unexpected end of JSON input" in parseMaps).
+Fork-Patch: read-aloud-math-bundled-rules.patch
+
+diff --git a/apps/web/src/speech/readAloudMath.ts b/apps/web/src/speech/readAloudMath.ts
+index f5a0b74543be74d9af9517b663078e141f8f048a..30f48a19b465c422593ea37bf4a06d6ca25a4e46 100644
+--- a/apps/web/src/speech/readAloudMath.ts
++++ b/apps/web/src/speech/readAloudMath.ts
+@@ -22,6 +22,12 @@ const RULES: Record<string, string> = {
+   sv: svRules,
+ };
+ 
++async function loadRules(name: string) {
++  const url = RULES[name];
++  if (!url) throw new Error(`No math speech rules for ${name}.`);
++  return (await fetch(url)).text();
++}
++
+ let engine: Promise<typeof import("speech-rule-engine/mjs/common/system.js")> | null = null;
+ let engineLocale = "";
+ 
+@@ -29,16 +35,15 @@ async function loadEngine(locale: string) {
+   if (!engine || engineLocale !== locale) {
+     engineLocale = locale;
+     engine = (async () => {
++      // system.js starts the engine as it is imported, loading `base` with the loader SREfeature
++      // names; set later, ours comes too late and that first load goes to the engine's CDN.
++      Object.assign(globalThis, { SREfeature: { custom: loadRules } });
+       // The system module, not the package index, which loads the command line and its Node probes.
+       const [sre, { Engine }] = await Promise.all([
+         import("speech-rule-engine/mjs/common/system.js"),
+         import("speech-rule-engine/mjs/common/engine.js"),
+       ]);
+-      Engine.getInstance().setCustomLoader(async (name: string) => {
+-        const url = RULES[name];
+-        if (!url) throw new Error(`No math speech rules for ${name}.`);
+-        return (await fetch(url)).text();
+-      });
++      Engine.getInstance().setCustomLoader(loadRules);
+       await sre.setupEngine({ locale, domain: "clearspeak", modality: "speech" });
+       await sre.engineReady();
+       return sre;
