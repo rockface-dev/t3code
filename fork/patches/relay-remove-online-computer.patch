@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 03:10:49 -0600
+Subject: [PATCH] relay: removing an online computer disconnects it
+
+Intent: removing a computer whose connector is up answered 500 although the computer was removed, because Cloudflare refuses to delete a tunnel with open connections. Use the disconnect-then-delete path that account deletion already uses; it also cuts the removed computer off at once.
+
+Kind: fork-only
+
+Check: infra/relay/stories/RemoveOnlineComputer.story.ts
+Fork-Patch: relay-remove-online-computer.patch
+
+diff --git a/infra/relay/src/http/Api.ts b/infra/relay/src/http/Api.ts
+index 93e6f7f8ce7e61dbe97404cfdc5083f505c082a5..c45723f9d0b1435cd548a3e3d264da22cad04dce 100644
+--- a/infra/relay/src/http/Api.ts
++++ b/infra/relay/src/http/Api.ts
+@@ -1191,6 +1191,8 @@ export const layerClientApi = HttpApiBuilder.group(
+             userId,
+             environmentId: params.environmentId,
+             managedEndpointNamespace: config.managedEndpointNamespace,
++            // The account removed this computer: cut off a connector that is still up.
++            forceDisconnect: true,
+           }).pipe(
+             Effect.catchTags({
+               SqlError: () => relayInternalErrorResponse("internal_error"),
+diff --git a/infra/relay/stories/RemoveOnlineComputer.story.ts b/infra/relay/stories/RemoveOnlineComputer.story.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cb5b20d46a52897d44e9d5051233d8d31204f08
+--- /dev/null
++++ b/infra/relay/stories/RemoveOnlineComputer.story.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, it } from "@effect/vitest";
++
++import * as Story from "../testkit/story/Story.ts";
++
++describe("Spec: removing a computer that is online", () => {
++  const story = Story.make({
++    name: "remove-online-computer",
++    startTime: "2026-12-17T12:00:00.000Z",
++  });
++
++  it.effect("disconnects its connector, deletes the tunnel and answers success", () => {
++    const owner = Story.User.ref("user_remove_online");
++    const box = Story.Host.ref("env-online");
++
++    return story(
++      Story.User.link(owner, box),
++      Story.Cloudflare.setConnections(box, 4),
++      Story.User.unlink(owner, box),
++      Story.ok({ ok: true }),
++      Story.expect("tunnel and DNS name are gone", (state) => {
++        const tunnelId = state.getLinkedHost(box).tunnelId!;
++        expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).not.toBeNull();
++        expect(state.ctx.cloudflare.dnsRecords.size).toBe(0);
++      }),
++      Story.User.listEnvironments(owner),
++      Story.ok({ environments: [] }),
++    );
++  });
++});
