@@ -43,6 +43,7 @@ import { useWorkingThreadPopout } from "../threadPopoutStore";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../state/relay";
+import { forgetApprovedHostRequest } from "./approvedHostRequests";
 
 const managedRelayAtomRuntime = Atom.runtime(
   Layer.effect(
@@ -70,7 +71,10 @@ export const deregisterManagedRelayEnvironmentCommand = createRuntimeCommand(
       key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
         input.accountId,
     },
-    execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
+    execute: (input, registry) => {
+      forgetApprovedHostRequest(registry, input.environmentId);
+      return deregisterManagedRelayEnvironment(registry, input);
+    },
   },
 );
 

@@ -13,16 +13,30 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import {
+  type ApprovedHostRequest,
+  approvedHostRequestsAtom,
+  claimedHostRequests,
+  forgetApprovedHostRequest,
+  noteListedApprovals,
+  rememberApprovedHostRequest,
+  stillConnecting,
+} from "../../cloud/approvedHostRequests";
+import {
   decideManagedRelayHostRequestCommand,
+  useManagedRelayEnvironments,
   useManagedRelayHostRequests,
   useHostRequestNotice,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "@t3tools/client-runtime/relay";
+import { isElectron } from "../../env";
 import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { announce } from "../../lib/announce";
+import { cn } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
@@ -49,7 +63,16 @@ function useHostRequestDecision(accountId: string | null) {
     setBusy(true);
     const result = await decide({ accountId, request, decision });
     setBusy(false);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") {
+      if (decision === "approve") {
+        const approved = { accountId, lastListedAt: Date.now(), request };
+        rememberApprovedHostRequest(appAtomRegistry, approved);
+      } else {
+        forgetApprovedHostRequest(appAtomRegistry, request.environmentId);
+      }
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -195,17 +218,72 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
   );
 }
 
+/** Speaks what the list below only shows: a new machine asks, and how an approved one ended. */
+function useSpokenHostRequests(input: {
+  readonly accountId: string | null;
+  /** Null until the relay has answered for this account. */
+  readonly listed: ReadonlyArray<RelayHostRequest> | null;
+  readonly approved: ReadonlyArray<ApprovedHostRequest>;
+  readonly connecting: ReadonlyArray<ApprovedHostRequest>;
+  readonly linkedEnvironmentIds: ReadonlyArray<string>;
+}) {
+  const gt = useGT();
+  const notified = useClientSettings((settings) => settings.hostRequestNotificationsEnabled);
+  const known = useRef<{ accountId: string | null; ids: Set<string> } | null>(null);
+  const before = useRef<ReadonlyArray<ApprovedHostRequest>>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the relay's polls bring these changes, no handler here sees them
+  useEffect(() => {
+    const { accountId, listed, approved, connecting, linkedEnvironmentIds } = input;
+    const has = (list: ReadonlyArray<ApprovedHostRequest>, id: string) =>
+      list.some(({ request }) => request.requestId === id);
+    if (listed && known.current?.accountId !== accountId) {
+      // These stand on the page as it opens and are read there; only later ones are news.
+      known.current = { accountId, ids: new Set(listed.map(({ requestId }) => requestId)) };
+    }
+    for (const { requestId, reported, status } of listed ?? []) {
+      if (status !== "pending" || known.current?.ids.has(requestId)) continue;
+      known.current?.ids.add(requestId);
+      // The desktop app's own notice is a toast, which is spoken already.
+      if (isElectron && notified) continue;
+      announce(`${gt`Add machine to T3 Connect?`} ${reported.hostName}`, requestId);
+    }
+    for (const { accountId: owner, request } of before.current) {
+      const { requestId, environmentId, reported } = request;
+      // One rejected or removed here is no longer among the approved, and needs no word.
+      if (owner !== accountId || has(connecting, requestId) || !has(approved, requestId)) continue;
+      const linked = linkedEnvironmentIds.includes(environmentId);
+      announce(`${reported.hostName}: ${linked ? gt`Connected` : gt`Not connected`}`, requestId);
+    }
+    before.current = connecting;
+  });
+}
+
 /** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
-export function T3ConnectHostRequests() {
+export function T3ConnectHostRequests({ className }: { readonly className?: string }) {
+  const titleId = useId();
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const requests = useManagedRelayHostRequests();
   const { busy, run } = useHostRequestDecision(requests.accountId);
-  const list = requests.data ?? [];
+  const listed = requests.data;
+  // Every minute too: while the relay cannot be reached the last list stays, and so does the row.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared registry holds when the relay last listed an approval, and only a mounted list polls for it
+  useEffect(() => {
+    if (listed) noteListedApprovals(appAtomRegistry, listed, now);
+  }, [listed, now]);
+  const environments = useManagedRelayEnvironments();
+  const linkedEnvironmentIds = (environments.data ?? []).map((linked) => linked.environmentId);
+  const approved = useAtomValue(approvedHostRequestsAtom);
+  const { accountId } = requests;
+  const connecting = stillConnecting(approved, { accountId, now, linkedEnvironmentIds });
+  const waiting = listed ?? [];
+  useSpokenHostRequests({ accountId, listed, approved, connecting, linkedEnvironmentIds });
+  const claimed = claimedHostRequests(waiting, connecting);
+  const list = [...waiting, ...claimed];
   if (list.length === 0 && !requests.error) return null;
   return (
-    <section className="border-t py-4" aria-labelledby="t3-connect-host-requests">
-      <h3 id="t3-connect-host-requests" className="text-sm font-medium text-foreground">
+    <section className={cn("border-t py-4", className)} aria-labelledby={titleId}>
+      <h3 id={titleId} className="text-sm font-medium text-foreground">
         <T>Machines waiting to join</T>
       </h3>
       {requests.error ? (
@@ -220,6 +298,7 @@ export function T3ConnectHostRequests() {
         {list.map((request) => {
           const code = verifiedHostRequestCode(request);
           const { hostName } = request.reported;
+          const nameId = `${titleId}-${request.requestId}`;
           return (
             <ClerkUserProfileRow
               key={request.requestId}
@@ -227,7 +306,9 @@ export function T3ConnectHostRequests() {
             >
               <div className="flex items-start gap-4">
                 <div className="min-w-0 flex-1 text-xs leading-4.5 text-muted-foreground">
-                  <h4 className="truncate text-sm font-medium text-foreground">{hostName}</h4>
+                  <h4 id={nameId} className="truncate text-sm font-medium text-foreground">
+                    {hostName}
+                  </h4>
                   <div className="mt-1">
                     <HostRequestDetails request={request} />
                   </div>
@@ -238,16 +319,24 @@ export function T3ConnectHostRequests() {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void run(request, "reject")}
-                  >
-                    <T>Reject</T>
-                  </Button>
+                  {claimed.includes(request) ? null : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-describedby={nameId}
+                      disabled={busy}
+                      onClick={() => void run(request, "reject")}
+                    >
+                      <T>Reject</T>
+                    </Button>
+                  )}
                   {request.status === "pending" && code ? (
-                    <Button size="sm" disabled={busy} onClick={() => void run(request, "approve")}>
+                    <Button
+                      size="sm"
+                      aria-describedby={nameId}
+                      disabled={busy}
+                      onClick={() => void run(request, "approve")}
+                    >
                       <T>Add machine</T>
                     </Button>
                   ) : null}

@@ -99,6 +99,7 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
+import { T3ConnectHostRequests } from "../cloud/HostRequests";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -1625,6 +1626,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}
+      <T3ConnectHostRequests className="rounded-xl border px-4" />
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={gt`Environments`}
