@@ -137,7 +137,12 @@ const make = Effect.gen(function* () {
       .where(eq(relayManagedTunnelLimits.userId, userId))
       .limit(1)
       .pipe(
-        Effect.map((rows) => rows[0]?.maxTunnels ?? null),
+        // Without T3 Chat no plan can raise the default, so every account gets the highest plan's cap.
+        // Reported as an override, which every client already shows as the exact limit.
+        Effect.map(
+          (rows) =>
+            rows[0]?.maxTunnels ?? (t3Chat.available ? null : T3CHAT_PLAN_TUNNEL_LIMITS.premier),
+        ),
         Effect.mapError(
           (cause) =>
             new ManagedTunnelLimitPersistenceError({ operation: "load-limit", userId, cause }),
