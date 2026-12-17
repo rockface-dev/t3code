@@ -13,16 +13,26 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
 import {
+  approvedHostRequestsAtom,
+  claimedHostRequests,
+  forgetApprovedHostRequest,
+  rememberApprovedHostRequest,
+  stillConnecting,
+} from "../../cloud/approvedHostRequests";
+import {
   decideManagedRelayHostRequestCommand,
+  useManagedRelayEnvironments,
   useManagedRelayHostRequests,
   useHostRequestNotice,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { cn } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
@@ -49,7 +59,16 @@ function useHostRequestDecision(accountId: string | null) {
     setBusy(true);
     const result = await decide({ accountId, request, decision });
     setBusy(false);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") {
+      if (decision === "approve") {
+        const approved = { accountId, approvedAt: Date.now(), request };
+        rememberApprovedHostRequest(appAtomRegistry, approved);
+      } else {
+        forgetApprovedHostRequest(appAtomRegistry, request.environmentId);
+      }
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -196,16 +215,25 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
 }
 
 /** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
-export function T3ConnectHostRequests() {
+export function T3ConnectHostRequests({ className }: { readonly className?: string }) {
+  const titleId = useId();
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const requests = useManagedRelayHostRequests();
   const { busy, run } = useHostRequestDecision(requests.accountId);
-  const list = requests.data ?? [];
+  const environments = useManagedRelayEnvironments();
+  const connecting = stillConnecting(useAtomValue(approvedHostRequestsAtom), {
+    accountId: requests.accountId,
+    now,
+    linkedEnvironmentIds: (environments.data ?? []).map((linked) => linked.environmentId),
+  });
+  const waiting = requests.data ?? [];
+  const claimed = claimedHostRequests(waiting, connecting);
+  const list = [...waiting, ...claimed];
   if (list.length === 0 && !requests.error) return null;
   return (
-    <section className="border-t py-4" aria-labelledby="t3-connect-host-requests">
-      <h3 id="t3-connect-host-requests" className="text-sm font-medium text-foreground">
+    <section className={cn("border-t py-4", className)} aria-labelledby={titleId}>
+      <h3 id={titleId} className="text-sm font-medium text-foreground">
         <T>Machines waiting to join</T>
       </h3>
       {requests.error ? (
@@ -238,14 +266,16 @@ export function T3ConnectHostRequests() {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void run(request, "reject")}
-                  >
-                    <T>Reject</T>
-                  </Button>
+                  {claimed.includes(request) ? null : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void run(request, "reject")}
+                    >
+                      <T>Reject</T>
+                    </Button>
+                  )}
                   {request.status === "pending" && code ? (
                     <Button size="sm" disabled={busy} onClick={() => void run(request, "approve")}>
                       <T>Add machine</T>
