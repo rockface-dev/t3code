@@ -7,6 +7,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { forkBrandServer } from "../../fork/brand/server.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
@@ -136,6 +137,7 @@ export default mergeConfig(
               this.error("BetterOffice changed how it locates its engines.");
           },
         },
+        forkBrandServer({ whole: !packBootstrap }),
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
       entry: packBootstrap
