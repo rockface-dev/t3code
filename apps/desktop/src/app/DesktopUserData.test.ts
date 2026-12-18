@@ -90,3 +90,20 @@ it.effect.each([{ profile: "written by Electron 44.10.0", marker: "44.10.0" }])(
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("uses its own development profile beside an older app's", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dev-profile-" });
+    yield* fs.makeDirectory(path.join(directory, "T3 Code (Dev)"));
+    assert.equal(
+      yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: true,
+        platform: "linux",
+      }),
+      path.join(directory, "t3code-dev"),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
