@@ -37,3 +37,5 @@ export const MOBILE_APP_URL = "https://t3.codes/mobile";
 // this build's T3 Connect. While false, the store links, their QR codes and the Welcome page's
 // phone setup stay hidden.
 export const MOBILE_APP_PUBLISHED = false;
+// The star prompt stars upstream's repository, in this build under the fork's own name. Off until it names the fork's.
+export const GITHUB_STAR_PROMPT = false;
