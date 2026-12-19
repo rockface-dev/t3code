@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 18:06:31 -0600
+Subject: [PATCH] readme: say first that this is an unofficial fork
+
+Intent: upstream's TRADEMARK.md asks a published fork to be "unmistakably clear that your project is unofficial" and gives the sentence to use. The repository's front page is upstream's README, with the official logo, name and store links, so the notice goes above it. Drop this patch only when the front page is the fork's own.
+
+Kind: fork-only
+
+Check: the README's first lines on the fork branch are the notice; upstream's text below it is unchanged.
+Fork-Patch: readme-unofficial-notice.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/README.md b/README.md
+index c7345c170e5c3552e578be48c6a5228ba77c2973..d4c3b5fc1bce162665814ae9f25fdc08fdb1e29c 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,6 @@
++> [!IMPORTANT]
++> **This is an unofficial fork** based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The official project is [pingdotgg/t3code](https://github.com/pingdotgg/t3code), and everything below this notice is the official project's own README, kept as it is. What this fork changes is described in [fork/README.md](./fork/README.md); its builds are on this repository's [releases page](https://github.com/rockface-dev/t3code/releases).
++
+ <p align="center">
+   <a href="https://t3.codes">
+     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />

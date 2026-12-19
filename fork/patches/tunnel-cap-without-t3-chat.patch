@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 01:55:47 -0600
+Subject: [PATCH] relay: no plan cap on computers when the relay has no T3 Chat
+
+Intent: upstream caps an account at 3 connected computers and raises it only for paid T3 Chat plans. Our relay has no T3 Chat, so nobody could ever raise it, and a sales limit makes no sense on our own service (the owner, 2026-12-17). Without T3 Chat the cap is 100, upstream's highest, as a guard against a runaway. The relay reports it as the account's exact limit, so clients already out there show it too. A manual override still wins; with T3 Chat nothing changes.
+
+Kind: fork-only.
+
+Check: infra/relay/stories/TunnelCapWithoutT3Chat.story.ts; upstream's own cap story stays green.
+
+Fork-Patch: tunnel-cap-without-t3-chat.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/infra/relay/src/environments/ManagedTunnelLimits.ts b/infra/relay/src/environments/ManagedTunnelLimits.ts
+index 3af90f86c4163e093099c3898ad2a948a42295b1..c3368688ffc1f667842dfaafaea2fa8e415f1054 100644
+--- a/infra/relay/src/environments/ManagedTunnelLimits.ts
++++ b/infra/relay/src/environments/ManagedTunnelLimits.ts
+@@ -137,7 +137,12 @@ const make = Effect.gen(function* () {
+       .where(eq(relayManagedTunnelLimits.userId, userId))
+       .limit(1)
+       .pipe(
+-        Effect.map((rows) => rows[0]?.maxTunnels ?? null),
++        // Without T3 Chat no plan can raise the default, so every account gets the highest plan's cap.
++        // Reported as an override, which every client already shows as the exact limit.
++        Effect.map(
++          (rows) =>
++            rows[0]?.maxTunnels ?? (t3Chat.available ? null : T3CHAT_PLAN_TUNNEL_LIMITS.premier),
++        ),
+         Effect.mapError(
+           (cause) =>
+             new ManagedTunnelLimitPersistenceError({ operation: "load-limit", userId, cause }),
+diff --git a/infra/relay/stories/TunnelCapWithoutT3Chat.story.ts b/infra/relay/stories/TunnelCapWithoutT3Chat.story.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b7c8861991a53da58cc859a33ede7cf1bc3b792
+--- /dev/null
++++ b/infra/relay/stories/TunnelCapWithoutT3Chat.story.ts
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from "@effect/vitest";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Result from "effect/Result";
++
++import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
++import * as RelaySchema from "../src/persistence/schema.ts";
++import * as Story from "../testkit/story/Story.ts";
++
++describe("Spec: the tunnel cap on a relay without T3 Chat", () => {
++  const story = Story.make({
++    name: "tunnel-cap-without-t3-chat",
++    startTime: "2026-12-17T12:00:00.000Z",
++    // Overrides the kit's T3 Chat settings; the cast is for exactOptionalPropertyTypes.
++    config: { t3Chat: undefined as never },
++  });
++
++  it.effect("does not apply the free plan's cap, and still stops at 100", () => {
++    const alice = Story.User.ref("user_self_hosted");
++    const provision = (environmentId: string) =>
++      Effect.flatMap(ManagedEndpointProvider.ManagedEndpointProvider, (provider) =>
++        provider.provision({
++          userId: alice.userId,
++          environmentId,
++          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
++        }),
++      );
++
++    return story(
++      Story.User.exists(alice),
++      Story.User.getT3ChatLink(alice),
++      Story.ok({ available: false, link: null, maxTunnelsOverride: 100 }),
++      Story.do("provision 5 environments, 2 over the free plan's cap", ({ ctx }) =>
++        Effect.forEach([1, 2, 3, 4, 5], (n) => ctx.run(provision(`env-own-${n}`)), {
++          concurrency: "unbounded",
++        }).pipe(Effect.map(() => expect(ctx.cloudflare.tunnels.size).toBe(5))),
++      ),
++      Story.do("fill the account up to 99", ({ ctx }) =>
++        Effect.gen(function* () {
++          const now = DateTime.formatIso(yield* DateTime.now);
++          yield* Effect.promise(() =>
++            ctx.db.insert(RelaySchema.relayManagedEndpointAllocations).values(
++              Array.from({ length: 94 }, (_, n) => ({
++                userId: alice.userId,
++                environmentId: `env-filler-${n}`,
++                hostname: `filler-${n}.example.test`,
++                tunnelId: `tun-filler-${n}`,
++                tunnelName: `filler-${n}`,
++                createdAt: now,
++                updatedAt: now,
++              })),
++            ),
++          );
++        }),
++      ),
++      Story.do("the 100th is provisioned", ({ ctx }) => ctx.run(provision("env-own-100"))),
++      Story.expect("the 101st is refused, naming 100", ({ ctx }) =>
++        Effect.result(ctx.run(provision("env-own-101"))).pipe(
++          Effect.map((result) => {
++            expect(Result.isFailure(result)).toBe(true);
++            if (Result.isFailure(result)) {
++              expect(result.failure).toMatchObject({
++                _tag: "ManagedTunnelLimitExceeded",
++                maxTunnels: 100,
++                activeTunnels: 100,
++              });
++            }
++          }),
++        ),
++      ),
++    );
++  });
++});
