@@ -179,6 +179,14 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
+/**
+ * A host's enrollment link spends its approval before provisioning, where one Cloudflare call
+ * may take 8 s; the host waits two minutes. The signed-in link keeps 9 s: mobile stops at 10 s.
+ */
+const RELAY_HOST_LINK_REQUEST_DEADLINE_MS = 25_000;
+const isRelayHostLink = (request: HttpServerRequest.HttpServerRequest): boolean =>
+  request.method === "POST" &&
+  /^\/v1\/host-requests\/[^/]+\/link$/.test(new URL(request.url, "http://relay.invalid").pathname);
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -262,7 +270,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
       Effect.andThen(
         relayRequestDeadline(
           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
+          isHook
+            ? RELAY_HOOK_REQUEST_DEADLINE_MS
+            : isRelayHostLink(request)
+              ? RELAY_HOST_LINK_REQUEST_DEADLINE_MS
+              : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
     ),
