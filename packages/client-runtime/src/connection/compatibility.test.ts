@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts/environment";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,6 +16,7 @@ const descriptor = (orchestrationProtocolVersion?: number): ExecutionEnvironment
   label: "Build Mac",
   platform: { os: "darwin", arch: "arm64" },
   serverVersion: "9.0.0",
+  releaseRepository: CLI_RELEASE_REPOSITORY,
   ...(orchestrationProtocolVersion === undefined ? {} : { orchestrationProtocolVersion }),
   capabilities: { repositoryIdentity: true },
 });

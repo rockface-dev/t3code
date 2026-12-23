@@ -13,6 +13,7 @@ import {
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -534,6 +535,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     serverVersion: options.serverVersion ?? "0.0.0-test",
     orchestrationProtocolVersion:
       options.orchestrationProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+    releaseRepository: CLI_RELEASE_REPOSITORY,
     ...(options.alwaysOn === undefined ? {} : { alwaysOn: options.alwaysOn }),
     capabilities: {
       repositoryIdentity: true,

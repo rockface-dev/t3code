@@ -1225,6 +1225,8 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /** The GitHub repository this server's updater installs releases from. Older servers omit it. */
+  releaseRepository: Schema.optionalKey(Schema.String),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and

@@ -1,4 +1,5 @@
 import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts/server";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,7 +21,9 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
       reason: msg("Connect to this server to check releases."),
     });
   }
-  return config.environment.capabilities.npmReleaseLookup === true
+  // A server that reports no repository still answers with the npm versions of upstream's package.
+  return config.environment.capabilities.npmReleaseLookup === true &&
+    config.releaseRepository === CLI_RELEASE_REPOSITORY
     ? null
     : new ServerNpmReleaseError({
         reason: msg(
@@ -46,9 +49,15 @@ export function npmReleaseFailureMessage(
 export const npmReleaseAtom = Atom.family((spec: string) =>
   Atom.make((get) => {
     const primary = get(primaryEnvironmentIdAtom);
-    // With the desktop's local server turned off there is no primary, so a connected server answers.
+    // A connected server answers when the primary cannot: it is an older build, not connected (its
+    // last config is still here), or the desktop's local server is turned off.
+    const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
     const candidates =
-      primary === null ? get(environmentSummaries.connectedEnvironmentIdsAtom) : [primary];
+      primary === null
+        ? connected
+        : connected.includes(primary)
+          ? [primary, ...connected]
+          : [...connected, primary];
     const environmentId =
       candidates.find(
         (id) => unsupportedLookup(get(serverEnvironment.configValueAtom(id))) === null,

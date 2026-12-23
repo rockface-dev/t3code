@@ -54,6 +54,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button, InlineButton } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
+  installsOurReleases,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
@@ -274,7 +275,7 @@ export function SavedBackendListRow({
         ? connectionStatusText(environment.connection, messages)
         : gt`Switched off`
   }${
-    versionMismatch
+    versionMismatch && installsOurReleases(environment.serverConfig)
       ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
       : ""
   }`;

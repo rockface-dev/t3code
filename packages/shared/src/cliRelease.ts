@@ -3,7 +3,17 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+export const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+/** The releases of ours from before servers reported their repository, and that repository. Facts
+ * about them, so they stay when this build's own repository changes. */
+const UNREPORTED_RELEASE_REPOSITORY = "rockface-dev/t3code";
+const UNREPORTED_RELEASE_VERSIONS: ReadonlyArray<string> = [
+  "0.1.17-nightly.20261215.902335",
+  "0.1.17-nightly.20261217.900305",
+  "0.1.17-nightly.20261217.901902",
+  // Names it in its config, but not in the descriptor, all a client too new to connect reads.
+  "0.1.18-nightly.20261223.901536",
+];
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -76,6 +86,21 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
     }
   }
   return checksums;
+}
+
+/** Whether a server's updater looks for releases where `ownRepository`'s build does. If not, it
+ * cannot find the versions this build offers. Upstream's servers report no repository either, so
+ * one that reports none is ours only if its version is a release of ours. */
+export function sharesReleaseRepository(
+  server: { readonly serverVersion: string; readonly releaseRepository?: string | undefined },
+  ownRepository: string = CLI_RELEASE_REPOSITORY,
+): boolean {
+  const repository =
+    server.releaseRepository ??
+    (UNREPORTED_RELEASE_VERSIONS.includes(server.serverVersion)
+      ? UNREPORTED_RELEASE_REPOSITORY
+      : undefined);
+  return repository === ownRepository;
 }
 
 export type CliReleaseChannel = "stable" | "nightly" | "preview";

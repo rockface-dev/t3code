@@ -4,6 +4,7 @@ import {
   ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -36,6 +37,7 @@ const descriptor = (protocol: number | undefined, serverVersion: string) =>
     label: TARGET.label,
     platform: { os: "darwin", arch: "arm64" },
     serverVersion,
+    releaseRepository: CLI_RELEASE_REPOSITORY,
     ...(protocol === undefined ? {} : { orchestrationProtocolVersion: protocol }),
     capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
   }) satisfies ExecutionEnvironmentDescriptor;

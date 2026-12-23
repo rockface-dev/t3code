@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { sharesReleaseRepository } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
@@ -87,6 +88,25 @@ export function resolveServerConfigVersionMismatch(
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
   return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
+}
+
+/** Whether the server's updater can find the versions this app offers. */
+export function installsOurReleases(
+  serverConfig:
+    | {
+        readonly environment: Pick<ServerConfig["environment"], "serverVersion">;
+        readonly releaseRepository?: ServerConfig["releaseRepository"];
+      }
+    | null
+    | undefined,
+): boolean {
+  return (
+    serverConfig != null &&
+    sharesReleaseRepository({
+      serverVersion: serverConfig.environment.serverVersion,
+      releaseRepository: serverConfig.releaseRepository,
+    })
+  );
 }
 
 export function resolveServerSelfUpdateCapability(

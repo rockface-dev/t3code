@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -17,6 +18,7 @@ const testState = vi.hoisted(() => ({
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
   serverVersions: new Map<string, string>(),
+  releaseRepositories: new Map<string, string>(),
 }));
 
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
@@ -45,7 +47,10 @@ vi.mock(import("~/state/entities"), async (original) => ({
     new Map(
       [...testState.serverVersions].map(([id, serverVersion]) => [
         id,
-        { environment: { serverVersion } },
+        {
+          environment: { serverVersion },
+          releaseRepository: testState.releaseRepositories.get(id),
+        },
       ]),
     )) as never,
 }));
@@ -98,6 +103,11 @@ function setup(): Disposable {
   testState.toast.mockReset();
   testState.clipboard.mockReset();
   testState.serverVersions.clear();
+  testState.releaseRepositories.clear();
+  for (const id of ["env-test", "batch-a", "batch-b", "batch-c"]) {
+    testState.serverVersions.set(id, "0.0.30");
+    testState.releaseRepositories.set(id, CLI_RELEASE_REPOSITORY);
+  }
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
   resetConfirmDialogForTests();
@@ -233,5 +243,44 @@ describe("ServerUpdatesAction", () => {
     expect(testState.toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: "success", title: "Office updated" }),
     );
+  });
+});
+
+describe("a server that cannot find this app's releases", () => {
+  it.each([
+    ["another repository", "example/other", { selfUpdate: "boot-service" }],
+    ["another repository", "example/other", { selfUpdate: null, installation: { kind: "npx" } }],
+    ["no repository, as an official server", undefined, { selfUpdate: "boot-service" }],
+  ] as const)("is told to update there, without a button: %s", async (_, repository, props) => {
+    using _state = setup();
+    testState.releaseRepositories.delete("env-test");
+    if (repository !== undefined) testState.releaseRepositories.set("env-test", repository);
+    await using screen = await renderAction(props);
+    expect(button(screen)).toBeUndefined();
+    expect(screen.container.textContent).toContain("on that machine");
+  });
+
+  it("is left out of the batch, and a batch of only such servers has no button", async () => {
+    using _state = setup();
+    const target = (environmentId: string): ServerUpdateTarget => ({
+      environmentId: environmentId as EnvironmentId,
+      serverLabel: environmentId,
+      selfUpdate: "boot-service",
+      targetVersion: "0.0.31",
+    });
+    testState.releaseRepositories.set("batch-a", "example/other");
+    testState.releaseRepositories.delete("batch-b");
+    testState.updateServer.mockResolvedValue(success());
+    await using mixed = await renderUpdate(
+      <ServerUpdatesAction targets={[target("batch-a"), target("batch-b"), target("batch-c")]} />,
+    );
+    await click(mixed, "Update all");
+    expect(testState.updateServer.mock.calls.map(([input]) => input.environmentId)).toEqual([
+      "batch-c",
+    ]);
+    await using alone = await renderUpdate(
+      <ServerUpdatesAction targets={[target("batch-a"), target("batch-b")]} />,
+    );
+    expect(button(alone)).toBeUndefined();
   });
 });
