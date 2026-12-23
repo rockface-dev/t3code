@@ -3,10 +3,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { faviconUrlForOrigin, toolActivityFaviconUrl } from "./favicon.ts";
 
 describe("faviconUrlForOrigin", () => {
-  it("sends only the public hostname and requested size, never the port", () => {
-    expect(faviconUrlForOrigin("https://github.com:8443/pingdotgg/t3code?private=query", 64)).toBe(
-      "https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=http%3A%2F%2Fgithub.com&size=64",
-    );
+  it("asks no outside service about a site, public or private", () => {
+    expect(faviconUrlForOrigin("https://github.com/pingdotgg/t3code", 64)).toBeNull();
+    expect(faviconUrlForOrigin("http://localhost:3000")).toBeNull();
   });
 });
 
