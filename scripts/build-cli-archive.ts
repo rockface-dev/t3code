@@ -726,6 +726,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  // The web build writes both; a missing one stops the archive here.
+  for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) {
+    yield* fs.rename(path.join(contentDir, "client", file), path.join(contentDir, file));
+  }
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({
     repoRoot,

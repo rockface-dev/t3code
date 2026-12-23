@@ -3105,6 +3105,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "linux") {
     // Pin the static AppImage runtime so hosts with only FUSE 3 do not need libfuse2.
     buildConfig.toolsets = { appimage: "1.0.3" };
+    // Beside Electron's own licence files, at the top of the unpacked app.
+    buildConfig.extraFiles = ["LICENSE", "THIRD-PARTY-NOTICES.txt"].map((file) => ({
+      from: `apps/server/dist/client/${file}`,
+      to: file,
+    }));
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
@@ -3918,6 +3923,10 @@ export const validateLinuxPackagedPayload = Effect.fn(
     }
     for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
       yield* checkFile(helper, true);
+    }
+    // electron-builder only warns when a file of extraFiles is not there.
+    for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) {
+      yield* checkFile(`../${file}`, false);
     }
     if (missingFiles.length > 0 || wrongArchitectureFiles.length > 0) {
       return yield* invalid({ missingFiles, wrongArchitectureFiles });
