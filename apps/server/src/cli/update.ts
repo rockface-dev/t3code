@@ -63,6 +63,8 @@ import * as CliService from "./service.ts";
 export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
   reason: Schema.String,
   cause: Schema.optional(Schema.Defect()),
+  /** The release index was read to its end, and it has nothing on the channel. */
+  unpublished: Schema.optional(Schema.Boolean),
 }) {
   override get message(): string {
     return this.reason;
@@ -117,11 +119,12 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const githubToken = resolveGithubToken(explicitGithubToken, environment);
-  // GitHub includes every asset and release note. Try a short first page for frequent
-  // background checks, then restart at page one at full size to avoid skipping releases.
-  const recentCount = channel === "nightly" ? 5 : 20;
-  for (let page = channel === "preview" ? 1 : 0; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
-    const url = page === 0 ? cliReleaseIndexPageUrl(1, recentCount) : cliReleaseIndexPageUrl(page);
+  // GitHub includes every asset and release note. A nightly is among the newest few, so frequent
+  // background checks try a short page first. Any other channel reads full pages from the start.
+  let readToEnd = false;
+  for (let page = channel === "nightly" ? 0 : 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
+    const pageSize = page === 0 ? 5 : 100;
+    const url = cliReleaseIndexPageUrl(Math.max(page, 1), pageSize);
     const request = HttpClientRequest.get(url).pipe(
       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
     );
@@ -161,7 +164,8 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       includeDrafts: channel === "preview" && githubToken !== undefined,
     });
     if (version !== undefined) return version;
-    if (releases.length === 0) break;
+    readToEnd = releases.length < pageSize;
+    if (readToEnd) break;
   }
   if (channel === "preview") {
     const command = retryCommand ?? buildAuthenticatedUpdateCommand({ channel: "preview" });
@@ -172,7 +176,10 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
     });
   }
-  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+  return yield* new CliUpdateError({
+    reason: `No published ${channel} release was found.`,
+    unpublished: readToEnd,
+  });
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */
