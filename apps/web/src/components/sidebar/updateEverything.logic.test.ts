@@ -3,9 +3,12 @@ import {
   ProviderDriverKind,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  awaitsTrackSwitch,
   collectChannelSwitchTargets,
   localSwitchBlockReason,
   collectServerUpdateTargets,
@@ -44,6 +47,7 @@ function machine(
         },
       },
       settings: { continueThreadsAfterServerUpdate: false },
+      releaseRepository: CLI_RELEASE_REPOSITORY,
     },
     connected: true,
     hostedByThisApp: false,
@@ -65,6 +69,10 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
       },
     },
   };
+}
+
+function releasedFrom(base: UpdateEverythingMachine, repository: string): UpdateEverythingMachine {
+  return { ...base, serverConfig: { ...base.serverConfig!, releaseRepository: repository } };
 }
 
 describe("resolveFleetTargetVersion", () => {
@@ -118,6 +126,22 @@ describe("collectServerUpdateTargets", () => {
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
       ["wsl-backend", "update T3 Code on that machine"],
+    ]);
+  });
+
+  it("leaves a server that installs from another repository alone", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("ours", "0.0.40", "boot-service"),
+        releasedFrom(machine("service", "0.0.40", "boot-service"), "example/other"),
+        releasedFrom(machine("desktop", "0.0.40", "desktop-managed"), "example/other"),
+      ],
+      "0.0.50",
+    );
+    expect(targets.map((target) => target.serverLabel)).toEqual(["ours"]);
+    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
+      ["service", "update T3 Code on that machine"],
+      ["desktop", "update T3 Code on that machine"],
     ]);
   });
 });
@@ -234,6 +258,22 @@ describe("collectChannelSwitchTargets", () => {
         "Example Corp manages T3 Code updates. Only stable releases can be installed.",
       ],
     ]);
+  });
+
+  it("leaves a server that installs from another repository alone", () => {
+    const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
+    const service = releasedFrom(
+      host(machine("service", "0.1.2", "boot-service"), 70),
+      "example/other",
+    );
+    // Current, so only its saved track would change.
+    const desktop = releasedFrom(machine("desktop", NIGHTLY, "desktop-managed"), "example/other");
+    const { targets, skipped } = collectChannelSwitchTargets([service, desktop], nightly);
+    expect(targets).toEqual([]);
+    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
+      ["service", "update T3 Code on that machine"],
+    ]);
+    expect(awaitsTrackSwitch(service, "nightly", mSource)).toBe(false);
   });
 });
 

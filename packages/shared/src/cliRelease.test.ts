@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  newestCliReleaseVersion,
+  parseChecksums,
+  sharesReleaseRepository,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
   it("parses sha256sum output including binary-mode markers", () => {
@@ -23,6 +28,15 @@ describe("cliRelease", () => {
       "D:\\Win\\System32\\tar.exe",
     );
     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
+  });
+
+  it("counts a server that reports no repository as one of rockface-dev/t3code", () => {
+    const first = "rockface-dev/t3code";
+    const other = "example/other";
+    expect(sharesReleaseRepository(undefined, first)).toBe(true);
+    expect(sharesReleaseRepository(undefined, other)).toBe(false);
+    expect(sharesReleaseRepository(first, other)).toBe(false);
+    expect(sharesReleaseRepository(other, other)).toBe(true);
   });
 
   it("picks the newest non-draft release on the requested channel", () => {

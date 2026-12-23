@@ -1,13 +1,15 @@
 import * as NodeAssert from "node:assert/strict";
 
 import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { expect, it } from "@effect/vitest";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
-import { npmReleaseAtom } from "./npmRelease";
+import { npmReleaseAtom, npmReleaseFailureMessage } from "./npmRelease";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 
@@ -26,7 +28,11 @@ const first = EnvironmentId.make("first");
 const second = EnvironmentId.make("second");
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 
-const configFor = (environmentId: EnvironmentId | null, supported = true) =>
+const configFor = (
+  environmentId: EnvironmentId | null,
+  supported = true,
+  releaseRepository: string | null = CLI_RELEASE_REPOSITORY,
+) =>
   decodeServerConfig({
     environment: {
       environmentId,
@@ -57,6 +63,7 @@ const configFor = (environmentId: EnvironmentId | null, supported = true) =>
       otlpMetricsEnabled: false,
     },
     settings: {},
+    ...(releaseRepository === null ? {} : { releaseRepository }),
   });
 
 function setup(supported = true) {
@@ -103,4 +110,55 @@ it.effect(
         registry.dispose();
       }
     }),
+);
+
+it.effect.each([null, first])(
+  "asks a connected server that reads this build's releases when the primary cannot (%s)",
+  (primary) =>
+    Effect.gen(function* () {
+      const query = setup();
+      vi.mocked(serverEnvironment.configValueAtom).mockImplementation((environmentId) =>
+        Atom.make(configFor(environmentId, true, environmentId === first ? null : undefined)),
+      );
+      query.mockImplementation(() => Atom.make(AsyncResult.success({ version })));
+      const registry = AtomRegistry.make();
+      const release = npmReleaseAtom("nightly");
+      NodeAssert.ok(
+        Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom),
+        "Expected the mocked primary environment atom to be writable.",
+      );
+      registry.set(primaryEnvironmentIdAtom, primary);
+      const unmount = registry.mount(release);
+      try {
+        const found = yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true });
+        expect(found).toEqual({ version });
+        expect(query.mock.calls.map(([input]) => input.environmentId)).toEqual([second]);
+      } finally {
+        unmount();
+        registry.dispose();
+      }
+    }),
+);
+
+it.effect("says a server must be updated first when none reads this build's releases", () =>
+  Effect.gen(function* () {
+    const query = setup();
+    vi.mocked(serverEnvironment.configValueAtom).mockImplementation((environmentId) =>
+      Atom.make(configFor(environmentId, true, null)),
+    );
+    const registry = AtomRegistry.make();
+    const release = npmReleaseAtom("nightly");
+    const unmount = registry.mount(release);
+    try {
+      const found = yield* AtomRegistry.getResult(registry, release).pipe(Effect.exit);
+      NodeAssert.ok(Exit.isFailure(found), "Expected the lookup to fail.");
+      expect(npmReleaseFailureMessage(found.cause)).toBe(
+        "Could not check for releases: No connected server supports this check. Update one first.",
+      );
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  }),
 );

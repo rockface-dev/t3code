@@ -3,7 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+export const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+/** Where the servers from before `ServerConfig.releaseRepository` were released. A fact about
+ * them, so it stays when this build's own repository changes. */
+const UNREPORTED_RELEASE_REPOSITORY = "rockface-dev/t3code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -76,6 +79,15 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
     }
   }
   return checksums;
+}
+
+/** Whether a server's updater looks for releases where `ownRepository`'s build does. If not, it
+ * cannot find the versions this build offers. */
+export function sharesReleaseRepository(
+  serverRepository: string | undefined,
+  ownRepository: string = CLI_RELEASE_REPOSITORY,
+): boolean {
+  return (serverRepository ?? UNREPORTED_RELEASE_REPOSITORY) === ownRepository;
 }
 
 export type CliReleaseChannel = "stable" | "nightly" | "preview";
