@@ -206,7 +206,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [T3 Code](https://t3.codes).",
+    "Created in [T3 Code](https://github.com/rockface-dev/t3code).",
     "",
   ].join("\n");
 }

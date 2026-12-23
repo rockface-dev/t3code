@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-export const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+export const CLI_RELEASE_REPOSITORY = "rockface-dev/t3code";
 /** Where the servers from before `ServerConfig.releaseRepository` were released. A fact about
  * them, so it stays when this build's own repository changes. */
 const UNREPORTED_RELEASE_REPOSITORY = "rockface-dev/t3code";
@@ -117,8 +117,8 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
 
 export function desktopDownloadPage(channel: "latest" | "nightly"): string {
   return channel === "nightly"
-    ? "https://t3.codes/download?channel=nightly"
-    : "https://t3.codes/download";
+    ? "https://github.com/rockface-dev/t3code/releases"
+    : "https://github.com/rockface-dev/t3code/releases/latest";
 }
 
 /**

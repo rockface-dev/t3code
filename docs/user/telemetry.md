@@ -40,9 +40,9 @@ Each event has its own ID and timestamp. Minimal omits custom model names. No le
 Usage events use pseudonymous IDs.
 
 - **Install ID.** When telemetry is enabled, each server or desktop install creates a random ID in the `anonymous-id` file in its state directory (`~/.t3/userdata/anonymous-id` by default). Events carry a SHA-256 hash of it. Anyone with the raw ID and the stored events can match them.
-- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in T3 Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event. Ingest replaces each with a keyed hash before storing or forwarding the event.
+- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in T3 Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event. This build's ingest server drops them: they are neither stored nor passed on.
 
-These IDs let us estimate how many people use T3 Code across devices. They link usage events from one install over time. T3 Code does not use your Claude, OpenAI, or other provider account to identify you.
+The install ID links usage events from one install over time. Because the device and account hashes are dropped, this build's maintainers cannot link one install to another or count people across devices. T3 Code does not use your Claude, OpenAI, or other provider account to identify you.
 
 ## What Full can reveal
 
@@ -93,24 +93,23 @@ These go to a different place than usage events.
 
 ## Where data goes and how long we keep it
 
-- **Current builds** send usage events to `ingest.t3.codes/v2/events`. The ingest service keeps only the fields it allows for each event and level. It does not store your IP address, location, network, or user agent with these events. Our network provider and the ingest service see your IP address to deliver requests and limit abuse.
-- **Older builds** use an earlier endpoint. For those events, the ingest service also stores IP address, city, region, country, timezone, network owner, and user agent. IP address, city, and user agent are set to expire after about 30 days, but this can take longer. The other fields stay with the event.
-- **Usage events** are set to expire five years after we receive them. Removal runs in the background, so it can take longer. Archive copies are cleaned in a separate pass after the same five years. The links between an install and its devices or account have no fixed expiry, because we need them to find your events when you ask for a copy or a deletion.
-- **PostHog.** Very old builds sent events directly to PostHog, and earlier events may still be there. The ingest service can also forward events to PostHog.
+- **Current builds** send usage events to `ingest.shipdifferent.dev/v2/events` by default, a server run by this build's maintainers (github.com/rockface-dev/t3code), not by T3 Tools. (`T3CODE_TELEMETRY_HOST` sends them to another server instead; what follows does not apply there.) The app keeps only the fields allowed for each event and level before it sends them. The ingest server keeps no copy of an event. It passes each one to PostHog (US cloud) without your IP address or your request's headers, such as the user agent, turns off PostHog's location lookup, and asks PostHog not to create or update person profiles. An agent feedback report's text is passed on as you approved it. Our network provider (Cloudflare) and the ingest server see your IP address to deliver requests; it is not passed on.
+- **Older builds** of this fork send to an earlier endpoint of the same server, which handles their events the same way.
+- **Usage events** are kept in PostHog for 2 years after the time of the event, the retention period of this build's PostHog project. PostHog deletes expired events in periodic batches, so removal can take longer. PostHog's own backups of event data are kept for about two weeks, and an expired or deleted event stays in them until they expire. No link between an install and its devices or account is kept.
+- **PostHog** stores the usage events for this build's maintainers. No build of this fork sends events to PostHog directly.
 - **Axiom** connection traces and mobile crash reports are set to expire after about 30 days.
 
 ## Your data
 
-Email [privacy@t3.tools](mailto:privacy@t3.tools) to ask for a copy of your data or to delete it. Include:
+Email [privacy@shipdifferent.dev](mailto:privacy@shipdifferent.dev) to ask this build's maintainers for a copy of your data or to delete it. Include:
 
 - the contents of the `anonymous-id` file from each computer that runs T3 Code,
-- your T3 Connect account email, if you signed in.
 
-We use these IDs to find your usage events. Mobile crash reports, connection traces and agent feedback reports do not carry these IDs, so we may not be able to find those reports.
+We use this ID to find your usage events. Mobile crash reports, connection traces and agent feedback reports do not carry it, so we may not be able to find those reports.
 
 ## Agent feedback
 
-Ask your agent to report a T3 Code bug or missing capability to the T3 team. Choose how reports are sent in **Settings → Maintenance → Agent feedback**.
+Ask your agent to report a T3 Code bug or missing capability to this build's maintainers. Choose how reports are sent in **Settings → Maintenance → Agent feedback**.
 
 - **When I ask** (default) shows you a report when you ask for one. Nothing is sent until you approve it.
 - **Off** disables feedback tools and `t3 feedback`.
