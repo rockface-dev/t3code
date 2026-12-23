@@ -108,14 +108,15 @@ it.effect("authenticates each release page until the requested channel is found"
       const page = url.searchParams.get("page") ?? "";
       pages.push(`${page}/${url.searchParams.get("per_page")}`);
       const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
+      const releases = Array.from({ length: 100 }, () => ({ tag_name }));
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
     });
     const version = yield* resolveNewestVersion("stable").pipe(
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
+    assert.deepStrictEqual(pages, ["1/100", "2/100"]);
   }),
 );
 
