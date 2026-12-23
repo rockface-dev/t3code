@@ -1,0 +1,21 @@
+# The order fork/sync.sh applies these in. Written by fork/patches.sh export.
+hide-mobile-store-links.patch
+pair-matching-cli.patch
+analytics-defaults-test.patch
+relay-alerts-small-deployment.patch
+relay-no-account-email.patch
+tunnel-cap-without-t3-chat.patch
+relay-remove-online-computer.patch
+web-joining-computer.patch
+relay-state-without-aws.patch
+readme-unofficial-notice.patch
+web-brand-names.patch
+hide-github-star-prompt.patch
+desktop-brand-names.patch
+server-brand-names.patch
+desktop-no-older-profile-import.patch
+relay-host-link-deadline.patch
+release-lookup-own-releases.patch
+update-own-release-line.patch
+no-apple-device-models.patch
+notices-in-downloads.patch

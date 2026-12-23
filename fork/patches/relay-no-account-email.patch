@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:34:33 -0600
+Subject: [PATCH] relay: no account e-mail, no mail domain
+
+Intent: upstream's relay e-mails people when their account deletion completes. For that its deploy creates a Cloudflare e-mail sending subdomain (mail.<domain>, with DNS records) on the production stage, unconditionally, and the notice's reply address is upstream's. This build has no mail domain: it creates none, binds no e-mail sender, and a notice is logged and marked done. Account deletion itself is unchanged.
+
+Kind: fork-only.
+
+Check: the relay deploy's plan (alchemy) lists no AccountEmailDomain; infra/relay typechecks.
+Fork-Patch: relay-no-account-email.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/infra/relay/src/worker.ts b/infra/relay/src/worker.ts
+index 2adee24961063519be1d574c83218f895ca5ccca..b6930ca74cc0599cf9762ded1206fedc1d559179 100644
+--- a/infra/relay/src/worker.ts
++++ b/infra/relay/src/worker.ts
+@@ -23,10 +23,7 @@ import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
+ import * as RelayConfiguration from "./Config.ts";
+ import * as DatabaseHealth from "./databaseHealth.ts";
+ import * as RelayDb from "./db.ts";
+-import {
+-  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+-  RELAY_WORKER_OBSERVABILITY,
+-} from "./deploymentConfig.ts";
++import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
+ import * as HostRequests from "./environments/HostRequests.ts";
+ import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
+ import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
+@@ -223,21 +220,6 @@ export const layer = Api.make(
+ 
+     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+ 
+-    // Every stage sends from the production subdomain; only production owns it.
+-    const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
+-    if (stage === MANAGED_ENDPOINT_ZONE_OWNER_STAGE) {
+-      yield* Cloudflare.Email.SendingSubdomain("AccountEmailDomain", {
+-        zoneId: relayApiZone.zoneId,
+-        name: accountEmailSender.domain,
+-        previewEnabled: false,
+-      });
+-    }
+-    const accountEmail = yield* Cloudflare.Email.Send(
+-      yield* Cloudflare.Email.SendEmail("ACCOUNT_EMAIL", {
+-        allowedSenderAddresses: [accountEmailSender.address],
+-      }),
+-    );
+-
+     const loadSettings = Effect.gen(function* () {
+       return RelayConfiguration.RelayConfiguration.of({
+         relayIssuer: relayPublicOrigin,
+@@ -340,12 +322,10 @@ export const layer = Api.make(
+         ),
+       }),
+     );
++    // This deployment has no e-mail domain: a deletion notice is logged and done, never sent.
+     const layerAccountEmails = AccountEmails.layer({
+-      from: accountEmailSender.address,
+-      send: (message) =>
+-        accountEmail
+-          .send(message)
+-          .pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
++      from: AccountEmails.accountEmailSender(relayApiZoneName).address,
++      send: () => Effect.logWarning("Account deletion notice not sent: no e-mail domain"),
+     });
+ 
+     const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
+@@ -585,7 +565,6 @@ export const layer = Api.make(
+         Layer.provideMerge(Cloudflare.Workers.RateLimitBinding),
+         Layer.provideMerge(Cloudflare.Workers.VersionMetadataBinding),
+         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
+-        Layer.provideMerge(Cloudflare.Email.SendBinding),
+         Layer.provideMerge(HookInboxObject.layer),
+         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
+         Layer.provideMerge(

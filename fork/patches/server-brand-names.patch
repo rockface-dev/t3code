@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 05:53:26 -0600
+Subject: [PATCH] server: the build carries this fork's own names
+
+Intent: upstream's TRADEMARK.md asks a fork that publishes builds to replace the upstream product names with its own. The server is packed three times from one configuration (the output the desktop app carries, the embedded command line, the one-file starter of the download); each gets the fork's rename plugin (fork/brand/server.ts), so the command line's help, the pages the server serves and the text it gives agents carry the fork's names. Kept as they are: names other builds or saved files read (fork/brand/server.ts lists them). Drop this patch only when the fork's names are in the source.
+
+Kind: fork-only
+
+Check: no upstream product name is left in the three packed outputs outside the kept texts; the installed command's --help and its service start.
+Fork-Patch: server-brand-names.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/server/vite.config.ts b/apps/server/vite.config.ts
+index a98f471262d034040046228a53a89c8f110f5358..26f8d2754ef7e2d55b056a53b85d3b646d8e8837 100644
+--- a/apps/server/vite.config.ts
++++ b/apps/server/vite.config.ts
+@@ -7,6 +7,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
+ 
+ import baseConfig from "../../vite.config.ts";
+ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
++import { forkBrandServer } from "../../fork/brand/server.ts";
+ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
+ import rootPackageJson from "../../package.json" with { type: "json" };
+ import packageJson from "./package.json" with { type: "json" };
+@@ -136,6 +137,7 @@ export default mergeConfig(
+               this.error("BetterOffice changed how it locates its engines.");
+           },
+         },
++        forkBrandServer({ whole: !packBootstrap }),
+       ],
+       // SEA embeds one entry; expose the workers as hidden subcommands.
+       entry: packBootstrap

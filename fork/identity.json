@@ -1,0 +1,41 @@
+{
+  "$comment": "Values this fork changes in upstream pingdotgg/t3code. fork/apply.ts writes them into a fresh upstream checkout. Values still equal to upstream's are placeholders until the domain and Apple details exist.",
+  "domain": "shipdifferent.dev",
+  "releaseRepository": "rockface-dev/t3code",
+  "installScriptBaseUrl": "https://raw.githubusercontent.com/rockface-dev/t3code/fork/scripts",
+  "telemetryEnabledByDefault": true,
+  "telemetry": {
+    "ingestHost": "https://ingest.shipdifferent.dev",
+    "privacyUrl": "https://github.com/rockface-dev/t3code/blob/fork/docs/user/telemetry.md",
+    "privacyContact": "privacy@shipdifferent.dev",
+    "eventsRetentionYears": 2
+  },
+  "desktopAppId": "dev.shipdifferent.t3code",
+  "brand": [
+    { "upstream": "T3 Code", "ours": "Ship Different" },
+    { "upstream": "T3 Connect", "ours": "Ship Different Connect" },
+    { "upstream": "T3", "ours": "ShipDiff", "alone": true }
+  ],
+  "names": {
+    "cliArchive": "t3",
+    "desktopArtifact": "T3-Code",
+    "appImageExecutable": "t3code",
+    "wmClass": "com.t3tools.T3Code",
+    "serviceUnit": "t3code",
+    "command": "t3",
+    "home": ".t3",
+    "policyDir": "/etc/t3code",
+    "settingPrefix": "T3CODE_",
+    "productLabel": "Ship Different",
+    "connectLabel": "Ship Different Connect"
+  },
+  "mobile": {
+    "bundleIdentifier": "com.t3tools.t3code",
+    "appleTeamId": "ARK85ZXQ4Z"
+  },
+  "relay": {
+    "postgresClusterSize": "PS_5",
+    "postgresReplicas": 0,
+    "hyperdriveOriginConnectionLimit": 15
+  }
+}

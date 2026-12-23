@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 22:53:55 -0600
+Subject: [PATCH] desktop: the build carries this fork's own names
+
+Intent: upstream's TRADEMARK.md asks a fork that publishes builds to replace the upstream product names with its own. The desktop program is built as several jobs into one folder; each gets the fork's rename plugin through one wrapper around the job list (fork/brand/desktop.ts), so a job upstream adds later is renamed too. Kept as they are: the old profile folder names the app looks for, the marker line in the shared t3 launcher, the SnapShots helper's name. Drop this patch only when the fork's names are in the source.
+
+Kind: fork-only
+
+Check: no upstream product name is left in the built desktop program files outside the kept texts; a translated sentence of the main process that holds the name is still translated.
+Fork-Patch: desktop-brand-names.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index 4fb7a65fdced1f32be7109c320c4e931207e5ba6..b8fe2069aa3664520898fb5a09f3ed96edf7e59c 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -7,6 +7,7 @@ import { Rolldown } from "vite-plus/pack";
+ 
+ import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
+ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
++import { forkBrandDesktopPack } from "../../fork/brand/desktop.ts";
+ 
+ const repoEnv = loadRepoEnv();
+ const domTests = ["src/preview/PickPreload.test.ts"];
+@@ -100,7 +101,7 @@ export default defineConfig({
+       },
+     },
+   },
+-  pack: [
++  pack: forkBrandDesktopPack([
+     {
+       format: "cjs",
+       outDir: "dist-electron",
+@@ -207,7 +208,7 @@ export default defineConfig({
+       outExtensions: () => ({ js: ".cjs" }),
+       entry: ["src/mac-permission-preload.ts"],
+     },
+-  ],
++  ]),
+   test: {
+     // The Windows lane runs workspace suites concurrently; filesystem-heavy
+     // desktop integration tests can exceed Vitest's 5 second default there.

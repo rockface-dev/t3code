@@ -1,0 +1,476 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:35:11 -0600
+Subject: [PATCH] server: a track's newest release is read from this repository
+
+Intent: "Update Everything" and the update-track switch ask the server for a track's newest version. It asked npm for upstream's `t3` package, so it could offer a version this repository never released. Ask what this build's own updater asks (resolveNewestVersion in cli/update.ts, from CLI_RELEASE_REPOSITORY), and answer null, not an error, for a track with no release here. Null only when GitHub's list was read to its end: ten full pages without a match is a failed lookup.
+
+Requests: a check makes one while the list has fewer than 100 releases, and the server keeps an answer for a minute. A page with fewer entries than asked for is the last, so no empty page is requested. Stable reads full pages from the start (upstream read a page of 20 and then page one again). Nightly keeps upstream's first page of five and reads full pages only if those five are all of other tracks.
+
+Kind: fork-only
+
+Check: apps/server/src/cloud/npmRelease.test.ts, apps/server/src/cli/update.test.ts
+
+A release here carries no database migration number (upstream's is in its npm manifest), so a switch between Stable and Nightly is refused as before for a release without one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Fork-Patch: release-lookup-own-releases.patch
+
+diff --git a/apps/server/src/cli/update.test.ts b/apps/server/src/cli/update.test.ts
+index 7fd0867ab430e200381944e1e73f57d8b568a412..08b84d60d9fd57eb56cdc89a534a7b5769d0a0ea 100644
+--- a/apps/server/src/cli/update.test.ts
++++ b/apps/server/src/cli/update.test.ts
+@@ -108,14 +108,15 @@ it.effect("authenticates each release page until the requested channel is found"
+       const page = url.searchParams.get("page") ?? "";
+       pages.push(`${page}/${url.searchParams.get("per_page")}`);
+       const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
+-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
++      const releases = Array.from({ length: 100 }, () => ({ tag_name }));
++      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
+     });
+     const version = yield* resolveNewestVersion("stable").pipe(
+       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
+       Effect.provideService(HttpClient.HttpClient, httpClient),
+     );
+     assert.equal(version, "1.2.3");
+-    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
++    assert.deepStrictEqual(pages, ["1/100", "2/100"]);
+   }),
+ );
+ 
+diff --git a/apps/server/src/cli/update.ts b/apps/server/src/cli/update.ts
+index f0f6223d44be27fd7f8050083a0e39bac010aa8a..749e84d15c6e29259247a635b09e8704336214f0 100644
+--- a/apps/server/src/cli/update.ts
++++ b/apps/server/src/cli/update.ts
+@@ -56,6 +56,8 @@ import * as CliService from "./service.ts";
+ export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
+   reason: Schema.String,
+   cause: Schema.optional(Schema.Defect()),
++  /** The release index was read to its end, and it has nothing on the channel. */
++  unpublished: Schema.optional(Schema.Boolean),
+ }) {
+   override get message(): string {
+     return this.reason;
+@@ -110,11 +112,12 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
+   const httpClient = yield* HttpClient.HttpClient;
+   const environment = yield* HostProcess.Environment;
+   const githubToken = resolveGithubToken(explicitGithubToken, environment);
+-  // GitHub includes every asset and release note. Try a short first page for frequent
+-  // background checks, then restart at page one at full size to avoid skipping releases.
+-  const recentCount = channel === "nightly" ? 5 : 20;
+-  for (let page = channel === "preview" ? 1 : 0; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
+-    const url = page === 0 ? cliReleaseIndexPageUrl(1, recentCount) : cliReleaseIndexPageUrl(page);
++  // GitHub includes every asset and release note. A nightly is among the newest few, so frequent
++  // background checks try a short page first. Any other channel reads full pages from the start.
++  let readToEnd = false;
++  for (let page = channel === "nightly" ? 0 : 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
++    const pageSize = page === 0 ? 5 : 100;
++    const url = cliReleaseIndexPageUrl(Math.max(page, 1), pageSize);
+     const request = HttpClientRequest.get(url).pipe(
+       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+     );
+@@ -154,7 +157,8 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
+       includeDrafts: channel === "preview" && githubToken !== undefined,
+     });
+     if (version !== undefined) return version;
+-    if (releases.length === 0) break;
++    readToEnd = releases.length < pageSize;
++    if (readToEnd) break;
+   }
+   if (channel === "preview") {
+     const command = retryCommand ?? buildAuthenticatedUpdateCommand({ channel: "preview" });
+@@ -165,7 +169,10 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
+           : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
+     });
+   }
+-  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
++  return yield* new CliUpdateError({
++    reason: `No published ${channel} release was found.`,
++    unpublished: readToEnd,
++  });
+ });
+ 
+ /** The version an update mirror's feed file for this platform offers on `channel`. */
+diff --git a/apps/server/src/cloud/npmRelease.test.ts b/apps/server/src/cloud/npmRelease.test.ts
+index 4a3acd5237fa5fec91414b0641b446ad6d292448..3ea5f2ba32e0733a6e32e30d61263132a7b51e36 100644
+--- a/apps/server/src/cloud/npmRelease.test.ts
++++ b/apps/server/src/cloud/npmRelease.test.ts
+@@ -1,178 +1,92 @@
+-import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { expect, it } from "@effect/vitest";
+ import { ServerNpmReleaseError } from "@t3tools/contracts";
++import { cliReleaseIndexPageUrl } from "@t3tools/shared/cliRelease";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as Effect from "effect/Effect";
+-import * as FileSystem from "effect/FileSystem";
+-import * as Path from "effect/Path";
+-import * as Fiber from "effect/Fiber";
+ import { HttpClient, HttpClientResponse } from "effect/http";
+ import * as Result from "effect/Result";
+ import * as TestClock from "effect/testing/TestClock";
+-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+ 
+-import * as ProcessRunner from "../processRunner.ts";
+ import * as NpmRelease from "./npmRelease.ts";
+ 
+ const version = "0.1.5-nightly.20261030.1";
+-const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
+-  stdout,
+-  stderr: "",
+-  code: ChildProcessSpawner.ExitCode(code),
+-  timedOut: false,
+-  stdoutTruncated: false,
+-  stderrTruncated: false,
+-  stdoutInvalidUtf8: false,
+-  stderrInvalidUtf8: false,
+-});
+ 
+-const noPublicRegistry = HttpClient.make(() =>
+-  Effect.die("a configured npm lookup must not fall back to public npm"),
+-);
+-// A fake npm on PATH decides whether npm counts as installed.
+-const makeService = Effect.fnUntraced(function* (
+-  run: ProcessRunner.ProcessRunner["Service"]["run"],
+-  publicRegistry: HttpClient.HttpClient = noPublicRegistry,
+-  npmInstalled = true,
+-) {
+-  const fs = yield* FileSystem.FileSystem;
+-  const path = yield* Path.Path;
+-  const npmBin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-release-" });
+-  for (const name of ["npm", "npm.cmd"]) {
+-    yield* fs.writeFileString(path.join(npmBin, name), "", { mode: 0o755 });
+-  }
+-  return yield* NpmRelease.make().pipe(
+-    Effect.provideService(ProcessRunner.ProcessRunner, { run }),
+-    Effect.provideService(HttpClient.HttpClient, publicRegistry),
+-    Effect.provideService(HostProcess.Environment, {
+-      PATH: npmInstalled ? npmBin : "",
+-      PATHEXT: ".CMD",
+-    }),
++// Answers each request for the release index and records its URL.
++const makeService = Effect.fnUntraced(function* (respond: (call: number) => Response) {
++  const urls: URL[] = [];
++  const httpClient = HttpClient.make((request) => {
++    const url = new URL(request.url);
++    urls.push(url);
++    return Effect.succeed(HttpClientResponse.fromWeb(request, respond(urls.length)));
++  });
++  const service = yield* NpmRelease.make().pipe(
++    Effect.provideService(HttpClient.HttpClient, httpClient),
++    Effect.provideService(HostProcess.Environment, {}),
+   );
+-}, Effect.provide(NodeServices.layer));
++  return { service, urls };
++});
+ 
+-it.effect.each([
+-  {
+-    spec: version,
+-    stdout: JSON.stringify({ version, t3code: { databaseMigration: 42 } }),
+-    migration: 42,
+-  },
+-  {
+-    spec: "nightly",
+-    stdout: JSON.stringify([{ version, t3code: { databaseMigration: 42 } }]),
+-    migration: 42,
+-  },
+-  { spec: "latest", stdout: JSON.stringify(version), migration: undefined },
+-])("reads $spec through npm and retains migration compatibility metadata", (fixture) =>
++it.effect("reads a track's newest release from the repository the updater installs from", () =>
+   Effect.gen(function* () {
+-    const calls: ProcessRunner.ProcessRunInput[] = [];
+-    const service = yield* makeService((input) => {
+-      calls.push(input);
+-      return Effect.succeed(output(fixture.stdout));
+-    });
+-    const expected = {
+-      version,
+-      ...(fixture.migration === undefined ? {} : { databaseMigration: fixture.migration }),
+-    };
+-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
+-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
+-    expect(calls).toHaveLength(1);
+-    expect(calls[0]).toMatchObject({
+-      command: expect.stringMatching(/[/\\]npm(?:\.cmd)?$/i),
+-      args: ["view", "--global", "--json", `t3@${fixture.spec}`, "version", "t3code"],
+-      maxOutputBytes: 256 * 1024,
+-    });
++    const { service, urls } = yield* makeService(() =>
++      Response.json([
++        { tag_name: "update-feed" },
++        { tag_name: `v${version}` },
++        { tag_name: "v0.1.5-nightly.20261029.1" },
++      ]),
++    );
++    expect(yield* service.get({ spec: "nightly" })).toEqual({ version });
++    expect(yield* service.get({ spec: "nightly" })).toEqual({ version });
++    const index = new URL(cliReleaseIndexPageUrl(1));
++    expect(urls.map((url) => url.origin + url.pathname)).toEqual([index.origin + index.pathname]);
+     yield* TestClock.adjust("1 minute");
+-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
+-    expect(calls).toHaveLength(2);
++    expect(yield* service.get({ spec: "nightly" })).toEqual({ version });
++    expect(urls).toHaveLength(2);
+   }),
+ );
+ 
+-it.effect("treats a registry 404 as unpublished without trying another registry", () =>
++it.effect("answers null, in one request, when a short list has nothing on the track", () =>
+   Effect.gen(function* () {
+-    const service = yield* makeService(() =>
+-      Effect.succeed(output('{"error":{"code":"E404"}}', 1)),
++    const { service, urls } = yield* makeService(() =>
++      Response.json([{ tag_name: `v${version}` }]),
+     );
+-    expect(yield* service.get({ spec: version })).toBeNull();
++    expect(yield* service.get({ spec: "latest" })).toBeNull();
++    expect(urls).toHaveLength(1);
+   }),
+ );
+ 
+-const spawnFailure = () =>
+-  Effect.fail(
+-    new ProcessRunner.ProcessSpawnError({
+-      command: "npm",
+-      argumentCount: 6,
+-      cause: new Error("EACCES"),
+-    }),
+-  );
+-
+-it.effect.each([
+-  output('{"error":{"code":"E401","detail":"sensitive"}}', 1),
+-  "spawn failure",
+-] as const)("reports an unavailable lookup rather than an unpublished release: %j", (result) =>
++it.effect("fails, and does not answer null, when it stops before the end of the list", () =>
+   Effect.gen(function* () {
+-    const service = yield* makeService(() =>
+-      result === "spawn failure" ? spawnFailure() : Effect.succeed(result),
+-    );
+-    const found = yield* service.get({ spec: version }).pipe(Effect.result);
++    const fullPage = Array.from({ length: 100 }, () => ({ tag_name: `v${version}` }));
++    const { service, urls } = yield* makeService(() => Response.json(fullPage));
++    const found = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+     expect(Result.isFailure(found)).toBe(true);
+-    if (Result.isFailure(found)) {
+-      expect(found.failure).toBeInstanceOf(ServerNpmReleaseError);
+-      expect(found.failure.message).not.toContain("sensitive");
+-    }
+-  }),
+-);
+-
+-it.effect("falls back to public npm only when npm is not installed", () =>
+-  Effect.gen(function* () {
+-    const urls: string[] = [];
+-    const service = yield* makeService(
+-      () => Effect.die("npm is not installed"),
+-      HttpClient.make((request) => {
+-        urls.push(request.url);
+-        const response = request.url.endsWith("/nightly")
+-          ? new Response(JSON.stringify({ version, t3code: { databaseMigration: 42 } }))
+-          : request.url.endsWith("/latest")
+-            ? new Response(new ReadableStream())
+-            : new Response("{}", { status: 404 });
+-        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+-      }),
+-      false,
++    expect(urls.map((url) => url.searchParams.get("page"))).toEqual(
++      Array.from({ length: 10 }, (_, index) => String(index + 1)),
+     );
+-    expect(yield* service.get({ spec: "nightly" })).toEqual({ version, databaseMigration: 42 });
+-    expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
+-    const stalled = yield* service.get({ spec: "latest" }).pipe(Effect.result, Effect.forkChild);
+-    yield* TestClock.adjust("15 seconds");
+-    expect(Result.isFailure(yield* Fiber.join(stalled))).toBe(true);
+-    expect(urls).toEqual([
+-      "https://registry.npmjs.org/t3/nightly",
+-      "https://registry.npmjs.org/t3/9.9.9",
+-      "https://registry.npmjs.org/t3/latest",
+-    ]);
+   }),
+ );
+ 
+-it.effect("retries a failed lookup instead of caching the failure", () =>
++it.effect("reports a failed lookup as a failure, and tries again the next time", () =>
+   Effect.gen(function* () {
+-    let calls = 0;
+-    const service = yield* makeService(() => {
+-      calls += 1;
+-      return calls === 1
+-        ? Effect.succeed({ ...output(""), timedOut: true })
+-        : Effect.succeed(output(JSON.stringify(version)));
+-    });
+-    const first = yield* service.get({ spec: "latest" }).pipe(Effect.result);
++    const { service } = yield* makeService((call) =>
++      call === 1
++        ? new Response("rate limited", { status: 403 })
++        : Response.json([{ tag_name: `v${version}` }]),
++    );
++    const first = yield* service.get({ spec: "nightly" }).pipe(Effect.result);
+     expect(Result.isFailure(first)).toBe(true);
+-    expect(yield* service.get({ spec: "latest" })).toEqual({ version });
+-    expect(calls).toBe(2);
++    if (Result.isFailure(first)) expect(first.failure).toBeInstanceOf(ServerNpmReleaseError);
++    expect(yield* service.get({ spec: "nightly" })).toEqual({ version });
+   }),
+ );
+ 
+-it.effect.each(["--registry=https://example.com"])(
+-  "rejects invalid release specs before spawning npm: %s",
++it.effect.each(["--registry=https://example.com", "9.9.9"])(
++  "asks for nothing when the spec is not a track: %s",
+   (spec) =>
+     Effect.gen(function* () {
+-      const service = yield* makeService(() => Effect.die("invalid specs must not spawn npm"));
++      const { service, urls } = yield* makeService(() => Response.json([]));
+       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
++      expect(urls).toEqual([]);
+     }),
+ );
+diff --git a/apps/server/src/cloud/npmRelease.ts b/apps/server/src/cloud/npmRelease.ts
+index 09a088358b5e9244a432edd3f4e464427f541ad5..db14e748689e2464e4c456cb71aeb7f6ee3a4d5d 100644
+--- a/apps/server/src/cloud/npmRelease.ts
++++ b/apps/server/src/cloud/npmRelease.ts
+@@ -3,30 +3,16 @@ import {
+   ServerNpmReleaseInput,
+   type ServerNpmRelease,
+ } from "@t3tools/contracts";
+-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+-import { resolveCommandPath } from "@t3tools/shared/shell";
+ import * as Cache from "effect/Cache";
+ import * as Context from "effect/Context";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+ import * as Exit from "effect/Exit";
+ import * as Layer from "effect/Layer";
+-import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+-import * as Semaphore from "effect/Semaphore";
+-import { HttpClient } from "effect/http";
+ 
+-import * as ProcessRunner from "../processRunner.ts";
++import { resolveNewestVersion } from "../cli/update.ts";
+ 
+-const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
+-const Manifest = Schema.Struct({ version: Version, t3code: Schema.optionalKey(Schema.Unknown) });
+-// npm prints a bare version string when the release has no `t3code` field.
+-const decodeManifest = Schema.decodeUnknownOption(
+-  Schema.fromJsonString(Schema.Union([Manifest, Schema.Tuple([Manifest]), Version])),
+-);
+-const decodeError = Schema.decodeUnknownOption(
+-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) })),
+-);
+ const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
+ 
+ export class NpmRelease extends Context.Service<
+@@ -38,80 +24,22 @@ export class NpmRelease extends Context.Service<
+   }
+ >()("t3/cloud/npmRelease") {}
+ 
+-function toRelease(spec: string, json: string) {
+-  const decoded = Option.getOrUndefined(decodeManifest(json));
+-  const manifest =
+-    typeof decoded === "string"
+-      ? { version: decoded }
+-      : decoded && ("version" in decoded ? decoded : decoded[0]);
+-  if (!manifest || (spec !== "latest" && spec !== "nightly" && manifest.version !== spec)) {
+-    return Effect.fail(
+-      new ServerNpmReleaseError({ reason: "npm returned invalid release metadata." }),
+-    );
+-  }
+-  const databaseMigration = npmReleaseDatabaseMigration(manifest);
+-  return Effect.succeed({
+-    version: manifest.version,
+-    ...(databaseMigration === undefined ? {} : { databaseMigration }),
+-  });
+-}
+-
+ export const make = Effect.fn("NpmRelease.make")(function* () {
+-  const runner = yield* ProcessRunner.ProcessRunner;
+-  const http = yield* HttpClient.HttpClient;
+-  const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
+-    const unreachable = new ServerNpmReleaseError({
+-      reason: "npm is not installed and the public npm registry could not be reached.",
+-    });
+-    const json = yield* Effect.gen(function* () {
+-      const response = yield* http.get(`https://registry.npmjs.org/t3/${spec}`);
+-      if (response.status === 404) return Option.none<string>();
+-      if (response.status < 200 || response.status >= 300) return yield* unreachable;
+-      return Option.some(yield* response.text);
+-    }).pipe(
+-      Effect.timeout(Duration.seconds(15)),
+-      Effect.mapError(() => unreachable),
+-    );
+-    return Option.isNone(json) ? null : yield* toRelease(spec, json.value);
+-  });
+-  // npm loads the whole package history per lookup, so a burst of specs must not spawn one each.
+-  const npmPermits = yield* Semaphore.make(2);
++  // This build is not on npm. The updater's own lookup answers, so a version offered here is one
++  // the updater can install.
+   const cache = yield* Cache.makeWith(
+     Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+-      // Without npm there is no configured registry to honor, so use the public one.
+-      const npmPath = yield* resolveCommandPath("npm");
+-      if (npmPath === null) return yield* lookupPublic(spec);
+-      const output = yield* npmPermits
+-        .withPermits(1)(
+-          runner.run({
+-            command: npmPath,
+-            // Named fields keep the output small; the full package document grows with every release.
+-            args: ["view", "--global", "--json", `t3@${spec}`, "version", "t3code"],
+-            timeout: Duration.seconds(15),
+-            maxOutputBytes: 256 * 1024,
+-          }),
+-        )
+-        .pipe(
+-          Effect.tapError((error) =>
+-            Effect.logInfo("npm release lookup failed", { tag: error._tag }),
+-          ),
+-          Effect.mapError(
+-            () => new ServerNpmReleaseError({ reason: "npm could not complete the lookup." }),
+-          ),
+-        );
+-      if (output.timedOut || output.stdoutTruncated || output.stdoutInvalidUtf8) {
+-        return yield* new ServerNpmReleaseError({ reason: "npm returned an incomplete response." });
++      if (spec !== "latest" && spec !== "nightly") {
++        return yield* new ServerNpmReleaseError({ reason: "Only a release track can be checked." });
+       }
+-      if (output.code !== 0) {
+-        const error = Option.getOrUndefined(decodeError(output.stdout));
+-        if (error?.error.code === "E404") return null;
+-        yield* Effect.logInfo("npm release lookup failed", {
+-          exitCode: output.code,
+-          npmErrorCode: error?.error.code,
+-        });
+-        return yield* new ServerNpmReleaseError({ reason: "npm could not read release metadata." });
+-      }
+-      return yield* toRelease(spec, output.stdout);
++      return yield* resolveNewestVersion(spec === "latest" ? "stable" : "nightly").pipe(
++        Effect.map((version): ServerNpmRelease => ({ version })),
++        Effect.catchIf(
++          (error) => error.unpublished === true,
++          () => Effect.succeed(null),
++        ),
++        Effect.mapError((error) => new ServerNpmReleaseError({ reason: error.reason })),
++      );
+     }),
+     {
+       capacity: 32,
+@@ -131,4 +59,4 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
+   });
+ });
+ 
+-export const layer = Layer.effect(NpmRelease, make()).pipe(Layer.provide(ProcessRunner.layer));
++export const layer = Layer.effect(NpmRelease, make());
+diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
+index 7dff9273b6108861fccac221cfcdb34cb36830cb..8c2efff46e768cf483322387434350f62158bae1 100644
+--- a/packages/contracts/src/server.ts
++++ b/packages/contracts/src/server.ts
+@@ -1779,7 +1779,7 @@ export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseEr
+   { reason: Schema.String },
+ ) {
+   override get message(): string {
+-    return `Could not check the configured npm registry: ${this.reason}`;
++    return `Could not check for releases: ${this.reason}`;
+   }
+ }
+ 

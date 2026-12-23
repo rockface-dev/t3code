@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:53:50 -0600
+Subject: [PATCH] scripts: the licence and the notices stand at the top of the
+ downloads
+
+Intent: T3 Code's licence, and those of the libraries in it, ask that their texts come with every copy. The web build writes LICENSE and THIRD-PARTY-NOTICES.txt (fork/licences/notices.ts); the command-line archive and the Linux desktop app carry both where someone who unpacks them looks first. The test holds the finished list to what our downloads need: it fails without an entry for T3 Code, Node.js, heic-to, lamejs, libheif, libde265 or a Rust crate of the three helper programs.
+
+Kind: fork-only
+
+Check: scripts/lib/fork-notices.test.ts passes; the archive's top folder and the unpacked AppImage hold both files.
+
+Fork-Patch: notices-in-downloads.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/scripts/build-cli-archive.ts b/scripts/build-cli-archive.ts
+index dc792627feb72a2e84985dda9d56c53a010c33cc..381a7f238ae016722a515f5aaab5ed5263346e10 100644
+--- a/scripts/build-cli-archive.ts
++++ b/scripts/build-cli-archive.ts
+@@ -651,6 +651,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
+   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
+   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
+   yield* stageWebClient(webClient, path.join(contentDir, "client"));
++  // The web build writes both; a missing one stops the archive here.
++  for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) {
++    yield* fs.rename(path.join(contentDir, "client", file), path.join(contentDir, file));
++  }
+   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+   yield* stageRuntimeExternals({
+     repoRoot,
+diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
+index 8b853d8833b5c6360e28a763569c5c624441bc9d..3469352ae5a4a9e9107a6c03f594e0542a4fc22d 100644
+--- a/scripts/build-desktop-artifact.ts
++++ b/scripts/build-desktop-artifact.ts
+@@ -3085,6 +3085,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+   if (platform === "linux") {
+     // Pin the static AppImage runtime so hosts with only FUSE 3 do not need libfuse2.
+     buildConfig.toolsets = { appimage: "1.0.3" };
++    // Beside Electron's own licence files, at the top of the unpacked app.
++    buildConfig.extraFiles = ["LICENSE", "THIRD-PARTY-NOTICES.txt"].map((file) => ({
++      from: `apps/server/dist/client/${file}`,
++      to: file,
++    }));
+     const path = yield* Path.Path;
+     const repoRoot = yield* RepoRoot;
+     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
+@@ -3888,6 +3893,10 @@ export const validateLinuxPackagedPayload = Effect.fn(
+     for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
+       yield* checkFile(helper, true);
+     }
++    // electron-builder only warns when a file of extraFiles is not there.
++    for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) {
++      yield* checkFile(`../${file}`, false);
++    }
+     if (missingFiles.length > 0 || wrongArchitectureFiles.length > 0) {
+       return yield* invalid({ missingFiles, wrongArchitectureFiles });
+     }
+diff --git a/scripts/lib/fork-notices.test.ts b/scripts/lib/fork-notices.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..34359d3e8c091a696f08c92f267002140562b79f
+--- /dev/null
++++ b/scripts/lib/fork-notices.test.ts
+@@ -0,0 +1,72 @@
++// oxlint-disable effecttsgo/node-builtin-import -- Reads this repository's own manifests.
++import * as NodePath from "node:path";
++
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { createPackage } from "@electron/asar";
++import { expect, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++
++import { missingNotices, nodeLicence, noticesText } from "../../fork/licences/notices.ts";
++import { validateLinuxPackagedPayload } from "../build-desktop-artifact.ts";
++import { generateThirdPartyLicenseManifest } from "./third-party-licenses.ts";
++
++const root = NodePath.join(import.meta.dirname, "../..");
++const { entries } = await generateThirdPartyLicenseManifest({
++  configFile: NodePath.join(root, "third-party-licenses.config.json"),
++  packageManifests: ["web", "server", "desktop"].map((bundle) => ({
++    bundle,
++    path: NodePath.join(root, `apps/${bundle}/package.json`),
++  })),
++});
++const withText = (name: string, noticeText: string) =>
++  entries.map((entry) => (entry.name === name ? { ...entry, noticeText } : entry));
++
++it("has every licence text the downloads need", () => {
++  expect(missingNotices(entries, root, nodeLicence())).toEqual([]);
++});
++
++it.each([
++  "T3 Code",
++  "Node.js",
++  "heic-to",
++  "@breezystack/lamejs",
++  "libheif",
++  "libde265",
++  "Rust crates",
++])("says so when %s has no entry", (name) => {
++  const others = entries.filter((entry) => entry.name !== name);
++  expect(missingNotices(others, root, null)).toEqual([`${name}: no entry`]);
++});
++
++it("says so when a text is not the one that is needed", () => {
++  const cut = (name: string) => missingNotices(withText(name, "MIT"), root, null);
++  expect(cut("T3 Code")).toEqual(["T3 Code: the text is not this repository's LICENSE"]);
++  expect(cut("heic-to")).toEqual(["heic-to: no LGPL text", "heic-to: no GPL text"]);
++  expect(cut("Rust crates")).toContainEqual(expect.stringMatching(/^Rust crates: serde_json /));
++  expect(missingNotices(entries, root, "Node.js, a later licence")).toEqual([
++    "Node.js: the text is not the one the Node.js that builds this carries",
++  ]);
++});
++
++it("writes every entry and its text into the readable list", () => {
++  const list = noticesText(entries);
++  for (const { name, noticeText } of entries) {
++    expect(list).toContain(`${name} `);
++    expect(list).toContain(noticeText);
++  }
++});
++
++it.effect("stops the desktop build when the unpacked app has neither file", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const dist = yield* fs.makeTempDirectoryScoped({ prefix: "fork-notices-test-" });
++    const app = NodePath.join(dist, "app");
++    yield* fs.makeDirectory(app);
++    yield* fs.writeFileString(NodePath.join(app, "package.json"), "{}");
++    const asar = NodePath.join(dist, "linux-unpacked/resources/app.asar");
++    yield* Effect.promise(() => createPackage(app, asar));
++    const error = yield* validateLinuxPackagedPayload({ stageDistDir: dist }).pipe(Effect.flip);
++    expect(error.message).toContain("missing ../LICENSE\n  missing ../THIRD-PARTY-NOTICES.txt");
++  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++);

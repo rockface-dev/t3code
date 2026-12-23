@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 03:11:01 -0600
+Subject: [PATCH] web: a computer that joins never vanishes, and is easy to
+ find
+
+Intent: after Add machine the computer disappeared from the page until its tunnel was ready; keep it listed as connecting. Show waiting computers on Settings > Environments too, where people look. Leave out the T3 Chat page: our relay offers no such plans.
+
+Kind: fork-only
+
+Check: apps/web/src/cloud/approvedHostRequests.test.ts
+Fork-Patch: web-joining-computer.patch
+
+diff --git a/apps/web/src/cloud/approvedHostRequests.test.ts b/apps/web/src/cloud/approvedHostRequests.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b43a03ef7978dabc8e266f4d271a92509e2b46e5
+--- /dev/null
++++ b/apps/web/src/cloud/approvedHostRequests.test.ts
+@@ -0,0 +1,65 @@
++import { EnvironmentId } from "@t3tools/contracts";
++import type { RelayHostRequest } from "@t3tools/contracts/relay";
++import { AtomRegistry } from "effect/reactivity";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  approvedHostRequestsAtom,
++  claimedHostRequests,
++  CONNECTING_MS,
++  forgetApprovedHostRequest,
++  rememberApprovedHostRequest,
++  stillConnecting,
++} from "./approvedHostRequests";
++
++const request: RelayHostRequest = {
++  requestId: "hr_0123456789abcdef",
++  status: "pending",
++  environmentId: EnvironmentId.make("env-1"),
++  environmentPublicKey: "key",
++  hostKeyThumbprint: "thumbprint",
++  managedTunnelsEnabled: true,
++  reported: { hostName: "my-computer", platform: "linux", arch: "x64", version: "1.0.0" },
++  observed: null,
++  createdAt: "2026-12-17T08:00:00.000Z",
++  lastSeenAt: "2026-12-17T08:00:00.000Z",
++  expiresAt: "2026-12-24T08:00:00.000Z",
++  decidedAt: null,
++};
++const approved = [{ accountId: "user-1", approvedAt: 1_000, request }];
++const current = { accountId: "user-1", now: 1_000, linkedEnvironmentIds: ["env-other"] };
++
++describe("stillConnecting", () => {
++  it("keeps an approved machine until it is linked", () => {
++    expect(stillConnecting(approved, current)).toEqual(approved);
++    expect(stillConnecting(approved, { ...current, linkedEnvironmentIds: ["env-1"] })).toEqual([]);
++  });
++
++  it("gives up after a while, and never shows another account's machine", () => {
++    const last = 1_000 + CONNECTING_MS - 1;
++    expect(stillConnecting(approved, { ...current, now: last })).toEqual(approved);
++    expect(stillConnecting(approved, { ...current, now: last + 1 })).toEqual([]);
++    expect(stillConnecting(approved, { ...current, accountId: "user-2" })).toEqual([]);
++    expect(stillConnecting(approved, { ...current, accountId: null })).toEqual([]);
++  });
++});
++
++describe("claimedHostRequests", () => {
++  it("lists an approved machine itself only once the relay dropped its request", () => {
++    expect(claimedHostRequests([request], approved)).toEqual([]);
++    expect(claimedHostRequests([], approved)).toEqual([{ ...request, status: "approved" }]);
++  });
++});
++
++describe("approvedHostRequestsAtom", () => {
++  it("outlives the window that approved, holds a machine once, and forgets a removed one", () => {
++    const registry = AtomRegistry.make();
++    const close = registry.mount(approvedHostRequestsAtom);
++    rememberApprovedHostRequest(registry, { ...approved[0]!, approvedAt: 1 });
++    rememberApprovedHostRequest(registry, approved[0]!);
++    close();
++    expect(registry.get(approvedHostRequestsAtom)).toEqual(approved);
++    forgetApprovedHostRequest(registry, "env-1");
++    expect(registry.get(approvedHostRequestsAtom)).toEqual([]);
++  });
++});
+diff --git a/apps/web/src/cloud/approvedHostRequests.ts b/apps/web/src/cloud/approvedHostRequests.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dba0f22eb356cb8db93f642dcdf210439b023a64
+--- /dev/null
++++ b/apps/web/src/cloud/approvedHostRequests.ts
+@@ -0,0 +1,65 @@
++import type { RelayHostRequest } from "@t3tools/contracts/relay";
++import { Atom, type AtomRegistry } from "effect/reactivity";
++
++/** How long an approved machine stays listed while it connects. */
++export const CONNECTING_MS = 3 * 60_000;
++
++export interface ApprovedHostRequest {
++  readonly accountId: string;
++  readonly approvedAt: number;
++  readonly request: RelayHostRequest;
++}
++
++/** Shared, so Settings and the account window agree and closing either forgets nothing. */
++export const approvedHostRequestsAtom = Atom.make<ReadonlyArray<ApprovedHostRequest>>([]).pipe(
++  Atom.keepAlive,
++  Atom.withLabel("managed-relay:web:approved-host-requests"),
++);
++
++export function rememberApprovedHostRequest(
++  registry: AtomRegistry.AtomRegistry,
++  approved: ApprovedHostRequest,
++): void {
++  forgetApprovedHostRequest(registry, approved.request.environmentId);
++  registry.update(approvedHostRequestsAtom, (current) => [...current, approved]);
++}
++
++/** For a rejected or removed machine, so its row does not come back. */
++export function forgetApprovedHostRequest(
++  registry: AtomRegistry.AtomRegistry,
++  environmentId: string,
++): void {
++  registry.update(approvedHostRequestsAtom, (current) =>
++    current.filter(({ request }) => request.environmentId !== environmentId),
++  );
++}
++
++/** The machines approved here that are not linked yet. */
++export function stillConnecting(
++  approved: ReadonlyArray<ApprovedHostRequest>,
++  input: {
++    readonly accountId: string | null;
++    readonly now: number;
++    readonly linkedEnvironmentIds: ReadonlyArray<string>;
++  },
++): ReadonlyArray<ApprovedHostRequest> {
++  return approved.filter(
++    ({ accountId, approvedAt, request }) =>
++      accountId === input.accountId &&
++      input.now - approvedAt < CONNECTING_MS &&
++      !input.linkedEnvironmentIds.includes(request.environmentId),
++  );
++}
++
++/**
++ * The relay drops a request once the machine claims it, before the machine is linked. These are the
++ * ones to keep listed until then, so the machine does not seem to vanish.
++ */
++export function claimedHostRequests(
++  waiting: ReadonlyArray<RelayHostRequest>,
++  connecting: ReadonlyArray<ApprovedHostRequest>,
++): ReadonlyArray<RelayHostRequest> {
++  return connecting
++    .filter(({ request }) => !waiting.some(({ requestId }) => requestId === request.requestId))
++    .map(({ request }) => ({ ...request, status: "approved" }));
++}
+diff --git a/apps/web/src/cloud/managedRelayState.ts b/apps/web/src/cloud/managedRelayState.ts
+index 6cabddd41688a043aa97f5c7e036694f9ca914c2..ff48f10b243368fca1c60eddcf436d38d6c92ec4 100644
+--- a/apps/web/src/cloud/managedRelayState.ts
++++ b/apps/web/src/cloud/managedRelayState.ts
+@@ -42,6 +42,7 @@ import { useWorkingThreadPopout } from "../threadPopoutStore";
+ import { runtime } from "../lib/runtime";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+ import { relayEnvironmentDiscovery } from "../state/relay";
++import { forgetApprovedHostRequest } from "./approvedHostRequests";
+ 
+ const managedRelayAtomRuntime = Atom.runtime(
+   Layer.effect(
+@@ -69,7 +70,10 @@ export const deregisterManagedRelayEnvironmentCommand = createRuntimeCommand(
+       key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
+         input.accountId,
+     },
+-    execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
++    execute: (input, registry) => {
++      forgetApprovedHostRequest(registry, input.environmentId);
++      return deregisterManagedRelayEnvironment(registry, input);
++    },
+   },
+ );
+ 
+diff --git a/apps/web/src/components/clerk/T3ConnectAccountPages.tsx b/apps/web/src/components/clerk/T3ConnectAccountPages.tsx
+index 6258cccfd5f18ed933a714c2dce97b0b16c51a4e..a6ec11728741abb3d2f60bb824452b673f8c7934 100644
+--- a/apps/web/src/components/clerk/T3ConnectAccountPages.tsx
++++ b/apps/web/src/components/clerk/T3ConnectAccountPages.tsx
+@@ -8,7 +8,7 @@ import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
+ import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
+ import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
+ 
+-export const T3_CONNECT_ACCOUNT_PAGES = [
++const ACCOUNT_PAGES = [
+   {
+     label: msg("Mobile clients"),
+     url: "mobile-clients",
+@@ -29,7 +29,10 @@ export const T3_CONNECT_ACCOUNT_PAGES = [
+   },
+ ] as const;
+ 
+-export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number]["url"];
++export type T3ConnectAccountPageUrl = (typeof ACCOUNT_PAGES)[number]["url"];
++
++// Our relay offers no T3 Chat plans, so the account window has no page for them.
++export const T3_CONNECT_ACCOUNT_PAGES = ACCOUNT_PAGES.filter((page) => page.url !== "t3-chat");
+ 
+ type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
+ 
+diff --git a/apps/web/src/components/cloud/HostRequests.tsx b/apps/web/src/components/cloud/HostRequests.tsx
+index 389860f6a256be1d010f3f170368a392ca2a6cdc..6c2c48b4f705055965939103d6180c54e99d1f8b 100644
+--- a/apps/web/src/components/cloud/HostRequests.tsx
++++ b/apps/web/src/components/cloud/HostRequests.tsx
+@@ -13,16 +13,26 @@ import {
+ import type { RelayHostRequest } from "@t3tools/contracts/relay";
+ import { MonitorSmartphoneIcon } from "lucide-react";
+ import { T, useGT, useMessages, Var } from "gt-react";
+-import { useEffect, useEffectEvent, useState } from "react";
++import { useEffect, useEffectEvent, useId, useState } from "react";
+ 
++import {
++  approvedHostRequestsAtom,
++  claimedHostRequests,
++  forgetApprovedHostRequest,
++  rememberApprovedHostRequest,
++  stillConnecting,
++} from "../../cloud/approvedHostRequests";
+ import {
+   decideManagedRelayHostRequestCommand,
++  useManagedRelayEnvironments,
+   useManagedRelayHostRequests,
+   useHostRequestNotice,
+ } from "../../cloud/managedRelayState";
+ import { relayFailureReason } from "../../cloud/relayFailureReason";
+ import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
+ import { useNowMinute } from "../../hooks/useNowMinute";
++import { cn } from "../../lib/utils";
++import { appAtomRegistry } from "../../rpc/atomRegistry";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+ import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
+@@ -49,7 +59,16 @@ function useHostRequestDecision(accountId: string | null) {
+     setBusy(true);
+     const result = await decide({ accountId, request, decision });
+     setBusy(false);
+-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
++    if (result._tag === "Success") {
++      if (decision === "approve") {
++        const approved = { accountId, approvedAt: Date.now(), request };
++        rememberApprovedHostRequest(appAtomRegistry, approved);
++      } else {
++        forgetApprovedHostRequest(appAtomRegistry, request.environmentId);
++      }
++      return;
++    }
++    if (isAtomCommandInterrupted(result)) return;
+     const cause = squashAtomCommandFailure(result);
+     toastManager.add({
+       type: "error",
+@@ -196,16 +215,25 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
+ }
+ 
+ /** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
+-export function T3ConnectHostRequests() {
++export function T3ConnectHostRequests({ className }: { readonly className?: string }) {
++  const titleId = useId();
+   const m = useMessages();
+   const now = Date.parse(`${useNowMinute()}:00.000Z`);
+   const requests = useManagedRelayHostRequests();
+   const { busy, run } = useHostRequestDecision(requests.accountId);
+-  const list = requests.data ?? [];
++  const environments = useManagedRelayEnvironments();
++  const connecting = stillConnecting(useAtomValue(approvedHostRequestsAtom), {
++    accountId: requests.accountId,
++    now,
++    linkedEnvironmentIds: (environments.data ?? []).map((linked) => linked.environmentId),
++  });
++  const waiting = requests.data ?? [];
++  const claimed = claimedHostRequests(waiting, connecting);
++  const list = [...waiting, ...claimed];
+   if (list.length === 0 && !requests.error) return null;
+   return (
+-    <section className="border-t py-4" aria-labelledby="t3-connect-host-requests">
+-      <h3 id="t3-connect-host-requests" className="text-sm font-medium text-foreground">
++    <section className={cn("border-t py-4", className)} aria-labelledby={titleId}>
++      <h3 id={titleId} className="text-sm font-medium text-foreground">
+         <T>Machines waiting to join</T>
+       </h3>
+       {requests.error ? (
+@@ -238,14 +266,16 @@ export function T3ConnectHostRequests() {
+                   </p>
+                 </div>
+                 <div className="flex shrink-0 gap-2">
+-                  <Button
+-                    size="sm"
+-                    variant="ghost"
+-                    disabled={busy}
+-                    onClick={() => void run(request, "reject")}
+-                  >
+-                    <T>Reject</T>
+-                  </Button>
++                  {claimed.includes(request) ? null : (
++                    <Button
++                      size="sm"
++                      variant="ghost"
++                      disabled={busy}
++                      onClick={() => void run(request, "reject")}
++                    >
++                      <T>Reject</T>
++                    </Button>
++                  )}
+                   {request.status === "pending" && code ? (
+                     <Button size="sm" disabled={busy} onClick={() => void run(request, "approve")}>
+                       <T>Add machine</T>
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 400915e784691651d2b9743b8de4710125c512e6..9666309ceebd1c547bc98c3590ce3c353c306e09 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -101,6 +101,7 @@ import {
+ } from "~/versionSkew";
+ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+ import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
++import { T3ConnectHostRequests } from "../cloud/HostRequests";
+ import { authEnvironment } from "~/state/auth";
+ import { environmentCatalog } from "~/connection/catalog";
+ import {
+@@ -1859,6 +1860,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           <LocalEnvironmentSetting />
+         </SettingsSection>
+       ) : null}
++      <T3ConnectHostRequests className="rounded-xl border px-4" />
+       <SettingsSection
+         {...searchableSetting("remote-environments")}
+         title={gt`Environments`}

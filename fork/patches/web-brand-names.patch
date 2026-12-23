@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 19:29:09 -0600
+Subject: [PATCH] web: the build carries this fork's own names
+
+Intent: upstream's TRADEMARK.md asks a fork that publishes builds to replace the upstream product names with its own. The names are written in several hundred source files, so the web build renames them in its output (fork/brand/vite-plugin.ts) and keeps the translations by wrapping the library's hash module. Kept as they are: the name of the SnapShots desktop extension, the label prefix the server gives linked sessions, and the name of upstream's GitHub App, which are names of real things outside this build. Drop this patch only when the fork's names are in the source.
+
+Kind: fork-only
+
+Check: no upstream product name is left in the built web app outside the kept texts and the licence file; a translated sentence that holds the name is still translated.
+Fork-Patch: web-brand-names.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
+index 04c47e1b224ac104785cacc1a9c048c213418b6f..600685ec04bd9457a41bcff23844e8e3343b44cd 100644
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -16,6 +16,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
+ import { loadRepoEnv } from "../../scripts/lib/public-config";
+ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
++import { forkBrandWeb, forkBrandWebWorker } from "../../fork/brand/web";
+ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+ import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+ import { tailwindPlugins } from "./vite/tailwind";
+@@ -427,6 +428,7 @@ export default defineConfig(({ command, mode }) => {
+       chunkCycleGuardPlugin(),
+       dropUnreferencedAssetsPlugin(),
+       wholeCjkFontsOnlyPlugin(),
++      forkBrandWeb(),
+       builtDev
+         ? undefined
+         : thirdPartyLicensesPlugin({
+@@ -559,7 +561,7 @@ export default defineConfig(({ command, mode }) => {
+         },
+       },
+     },
+-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
++    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin(), forkBrandWebWorker()] },
+     test: {
+       projects: [
+         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

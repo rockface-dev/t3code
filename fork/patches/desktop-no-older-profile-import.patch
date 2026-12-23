@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 07:54:07 -0600
+Subject: [PATCH] desktop: this build does not read the older app's profile
+
+Intent: at its first start the desktop app looks in the app-data folder for the browser profile of the app's first version ("T3 Code (Alpha)" or "t3code") and copies that profile's saved page settings (its Local Storage) into its own; a development run uses the older development profile ("T3 Code (Dev)") in place of its own when that folder exists. Those folders belong to another app on the same machine. This build leaves them alone: it starts without that Local Storage import, and a development run falls back to no older folder (T3CODE_DESKTOP_USER_DATA_DIR still names any folder a developer chooses). No import marker is written, so the official app can still attempt its own import; both apps share the profile t3code-v2 today, so what this build saved there first stays, as the official app's merge keeps existing values. Not this patch: the server's own move of state.sqlite to statev2.sqlite inside the shared home, and the Windows-only copy of the older profile's "Local State" (Windows is not built by this fork; decided before a Windows build).
+
+Kind: fork-only
+
+Check: apps/desktop/src/app/DesktopApp.ts no longer calls DesktopLegacyLocalStorage's load, and the stand-in in DesktopApp.test.ts fails the start if it is called. DesktopUserData.test.ts has a test that a development run beside a "T3 Code (Dev)" folder resolves to t3code-dev.
+Fork-Patch: desktop-no-older-profile-import.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/desktop/src/app/DesktopApp.test.ts b/apps/desktop/src/app/DesktopApp.test.ts
+index 5a4475965f2224e13520d8c563f059e5ac9a9f75..2b610a7cfd4afe107575f3bdfa2ac6e27486bb45 100644
+--- a/apps/desktop/src/app/DesktopApp.test.ts
++++ b/apps/desktop/src/app/DesktopApp.test.ts
+@@ -167,7 +167,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
+           registerDesktopProtocol: () => Effect.void,
+         } as unknown as ElectronProtocol.ElectronProtocol["Service"]),
+         Effect.provideService(DesktopLegacyLocalStorage.DesktopLegacyLocalStorage, {
+-          load: () => Effect.void,
++          load: () => Effect.die("this build does not read the older app's profile"),
+         } as unknown as DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]),
+         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
+           initialize: stub.initializeSnapShot ?? Effect.void,
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 0b3ce8e347f9f144f1cbb39ca731e6a65700e1d9..10e47819c16679a878de55376f39d401b955ab46 100644
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -29,7 +29,6 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+ import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+ import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+-import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
+ import * as DesktopLifecycle from "./DesktopLifecycle.ts";
+ import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
+ import * as DesktopObservability from "./DesktopObservability.ts";
+@@ -176,7 +175,7 @@ const stopAllPoolInstances = Effect.fn("desktop.app.stopAllPoolInstances")(
+   },
+ );
+ 
+-// Spawns the local backend as soon as the protocol, IPC, and legacy storage that every window needs exist.
++// Spawns the local backend as soon as the protocol and IPC that every window needs exist.
+ /**
+  * The server reads T3CODE_FEATURE_FLAGS once at start, from the value cached at the last
+  * discovery. When the login shell now sets different flags, restart it so they apply.
+@@ -222,10 +221,6 @@ const startLocalBackend = Effect.gen(function* () {
+   });
+   yield* installDesktopIpcHandlers();
+   yield* logBootstrapInfo("bootstrap ipc handlers registered");
+-  // Before any window: the preload merges these items before the app reads storage.
+-  yield* (yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage).load(
+-    yield* (yield* DesktopAppIdentity.DesktopAppIdentity).resolveUserDataPath,
+-  );
+ 
+   if (!settings.localEnvironmentEnabled) {
+     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
+diff --git a/apps/desktop/src/app/DesktopUserData.test.ts b/apps/desktop/src/app/DesktopUserData.test.ts
+index 4190c3d8661b0fcdeda963c7e0363c08eae8e019..0c9a2bef18fedfd9e7d8006ca9c85fe037a3d8c6 100644
+--- a/apps/desktop/src/app/DesktopUserData.test.ts
++++ b/apps/desktop/src/app/DesktopUserData.test.ts
+@@ -90,3 +90,20 @@ it.effect.each([{ profile: "written by Electron 44.10.0", marker: "44.10.0" }])(
+       );
+     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+ );
++
++it.effect("uses its own development profile beside an older app's", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dev-profile-" });
++    yield* fs.makeDirectory(path.join(directory, "T3 Code (Dev)"));
++    assert.equal(
++      yield* resolveUserDataPath({
++        appDataDirectory: directory,
++        isDevelopment: true,
++        platform: "linux",
++      }),
++      path.join(directory, "t3code-dev"),
++    );
++  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++);
+diff --git a/apps/desktop/src/app/DesktopUserData.ts b/apps/desktop/src/app/DesktopUserData.ts
+index a96d98c69e1b373fcf2565a2921ae8c46b23c815..71f5199f21f0785c572d934cdb49f1368b7eda57 100644
+--- a/apps/desktop/src/app/DesktopUserData.ts
++++ b/apps/desktop/src/app/DesktopUserData.ts
+@@ -57,7 +57,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+           ),
+         );
+     if (input.isDevelopment) {
+-      return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
++      // No fallback to the older development profile, another app's; the override above still names any folder.
++      return destinationPath;
+     }
+     // Chromium databases require their own profile for each running version.
+     if (input.platform !== "win32") return destinationPath;

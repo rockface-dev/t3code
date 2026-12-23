@@ -1,0 +1,395 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:36:15 -0600
+Subject: [PATCH] web, server: an update leaves a server that installs from
+ another repository alone
+
+Intent: a server can only install versions its own updater finds. The server reports the repository its updater reads (`releaseRepository`, optional, in the server config), and "Update Everything", the update-track switch and its "Review" count skip a server whose repository is not this app's, with "update T3 Code on that machine". A server that reports none is from before the field and counts as one of rockface-dev/t3code, whose builds are updated as before. For the newest version the app asks only a server that reports this repository, because an older one still answers from npm: the primary if it does, otherwise a connected server that does.
+
+Kind: fork-only
+
+Check: packages/shared/src/cliRelease.test.ts, apps/web/src/components/sidebar/updateEverything.logic.test.ts, apps/web/src/state/npmRelease.test.ts, apps/server/src/ws.test.ts
+
+UNREPORTED_RELEASE_REPOSITORY in cliRelease.ts is a fact about servers already installed: it keeps its value when `releaseRepository` in fork/identity.json changes. Not covered: the update button of a single server, and the mobile apps.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Fork-Patch: update-own-release-line.patch
+
+diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
+index 77dc6c85fe2083e2a8110545fe5e171228895bd3..0308a6937fd8e0dce8676643885accd17d9da689 100644
+--- a/apps/server/src/ws.test.ts
++++ b/apps/server/src/ws.test.ts
+@@ -9,6 +9,7 @@ import {
+ } from "@t3tools/provider-core/server/driver";
+ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+ import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+ import { assert, it } from "@effect/vitest";
+ import {
+@@ -1827,6 +1828,7 @@ it.effect.each([
+       assert.equal(snapshot.type, "snapshot");
+       if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+       assert.deepEqual(snapshot.config.availableEditors, []);
++      assert.equal(snapshot.config.releaseRepository, CLI_RELEASE_REPOSITORY);
+       assert.deepEqual(
+         snapshot.config.remoteOpenTargets,
+         discovery === "cached" || direct ? targets : [],
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 9577a4ee965c9b186e02981e4b00e1eff016d564..662c02f911097e4f69fdb4b31cc5dbc69d3c1168 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -5,6 +5,7 @@ import {
+ } from "@t3tools/contracts";
+ // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
+ import * as NodeCrypto from "node:crypto";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as HttpObservability from "@t3tools/shared/httpObservability";
+@@ -2449,6 +2450,7 @@ export const layerServerConfigWsRpc = (options: {
+           ...(serverSettings.managedPolicy === undefined
+             ? {}
+             : { managedPolicy: serverSettings.managedPolicy }),
++          releaseRepository: CLI_RELEASE_REPOSITORY,
+           shellResumeCompletionMarker: true,
+           shellThreadFamilies: true,
+           threadLinkMetadata: true,
+diff --git a/apps/web/src/components/sidebar/updateEverything.logic.test.ts b/apps/web/src/components/sidebar/updateEverything.logic.test.ts
+index ab36d4abd2c3872a66abdde5cf197ff9d63b1615..ff502550cc80f141935a0078afa2a5c5510c274b 100644
+--- a/apps/web/src/components/sidebar/updateEverything.logic.test.ts
++++ b/apps/web/src/components/sidebar/updateEverything.logic.test.ts
+@@ -3,9 +3,12 @@ import {
+   ProviderDriverKind,
+   type ServerSelfUpdateCapability,
+ } from "@t3tools/contracts";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
++import { mSource } from "gt-react";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  awaitsTrackSwitch,
+   collectChannelSwitchTargets,
+   localSwitchBlockReason,
+   collectServerUpdateTargets,
+@@ -44,6 +47,7 @@ function machine(
+         },
+       },
+       settings: { continueThreadsAfterServerUpdate: false },
++      releaseRepository: CLI_RELEASE_REPOSITORY,
+     },
+     connected: true,
+     hostedByThisApp: false,
+@@ -67,6 +71,10 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
+   };
+ }
+ 
++function releasedFrom(base: UpdateEverythingMachine, repository: string): UpdateEverythingMachine {
++  return { ...base, serverConfig: { ...base.serverConfig!, releaseRepository: repository } };
++}
++
+ describe("resolveFleetTargetVersion", () => {
+   it("moves servers to a newer release on this app's track only", () => {
+     const offered = "0.1.14-nightly.20261201.5550";
+@@ -120,6 +128,22 @@ describe("collectServerUpdateTargets", () => {
+       ["wsl-backend", "update T3 Code on that machine"],
+     ]);
+   });
++
++  it("leaves a server that installs from another repository alone", () => {
++    const { targets, skipped } = collectServerUpdateTargets(
++      [
++        machine("ours", "0.0.40", "boot-service"),
++        releasedFrom(machine("service", "0.0.40", "boot-service"), "example/other"),
++        releasedFrom(machine("desktop", "0.0.40", "desktop-managed"), "example/other"),
++      ],
++      "0.0.50",
++    );
++    expect(targets.map((target) => target.serverLabel)).toEqual(["ours"]);
++    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
++      ["service", "update T3 Code on that machine"],
++      ["desktop", "update T3 Code on that machine"],
++    ]);
++  });
+ });
+ 
+ describe("collectChannelSwitchTargets", () => {
+@@ -235,6 +259,22 @@ describe("collectChannelSwitchTargets", () => {
+       ],
+     ]);
+   });
++
++  it("leaves a server that installs from another repository alone", () => {
++    const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
++    const service = releasedFrom(
++      host(machine("service", "0.1.2", "boot-service"), 70),
++      "example/other",
++    );
++    // Current, so only its saved track would change.
++    const desktop = releasedFrom(machine("desktop", NIGHTLY, "desktop-managed"), "example/other");
++    const { targets, skipped } = collectChannelSwitchTargets([service, desktop], nightly);
++    expect(targets).toEqual([]);
++    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
++      ["service", "update T3 Code on that machine"],
++    ]);
++    expect(awaitsTrackSwitch(service, "nightly", mSource)).toBe(false);
++  });
+ });
+ 
+ describe("localSwitchBlockReason", () => {
+diff --git a/apps/web/src/components/sidebar/updateEverything.logic.ts b/apps/web/src/components/sidebar/updateEverything.logic.ts
+index d091a702b7e5a665a73f855778c89975014763a0..b442bd4335a5307bd4898b3494b2943279bfef43 100644
+--- a/apps/web/src/components/sidebar/updateEverything.logic.ts
++++ b/apps/web/src/components/sidebar/updateEverything.logic.ts
+@@ -11,7 +11,11 @@ import {
+   type ServerConfig,
+   type ServerSelfUpdateCapability,
+ } from "@t3tools/contracts";
+-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
++import {
++  cliReleaseChannelOf,
++  desktopUpdateChannelOf,
++  sharesReleaseRepository,
++} from "@t3tools/shared/cliRelease";
+ import { compareSemverVersions } from "@t3tools/shared/semver";
+ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+ import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
+@@ -35,6 +39,7 @@ export interface UpdateEverythingMachine {
+     readonly environment: ServerConfig["environment"];
+     readonly settings: Pick<ServerConfig["settings"], "continueThreadsAfterServerUpdate">;
+     readonly managedPolicy?: ServerConfig["managedPolicy"];
++    readonly releaseRepository?: ServerConfig["releaseRepository"];
+   } | null;
+   readonly connected: boolean;
+   /** Why the connection is down, when it says, in the active language. */
+@@ -127,6 +132,10 @@ export function collectServerUpdateTargets(
+       skip(unavailable ?? resolve(msg("not connected")));
+       continue;
+     }
++    if (!sharesReleaseRepository(config.releaseRepository)) {
++      skip(resolve(UPDATE_ON_THAT_MACHINE));
++      continue;
++    }
+     const selfUpdate = resolveServerSelfUpdateCapability(config);
+     const managedDenial = managedMachineUpdateDenial(
+       config,
+@@ -445,6 +454,9 @@ function trackSwitchMove(
+   sameTrack: boolean,
+   resolve: MessageResolver,
+ ): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
++  if (!sharesReleaseRepository(config.releaseRepository)) {
++    return { skip: resolve(UPDATE_ON_THAT_MACHINE) };
++  }
+   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
+     return { skip: resolve(msg("runs a preview build")) };
+   }
+diff --git a/apps/web/src/state/npmRelease.test.ts b/apps/web/src/state/npmRelease.test.ts
+index 46189119243f088b8db97b59c24ad40a97f21892..d44ab04e8b38e10b85f92ba2210d7751ef64b878 100644
+--- a/apps/web/src/state/npmRelease.test.ts
++++ b/apps/web/src/state/npmRelease.test.ts
+@@ -1,13 +1,15 @@
+ import * as NodeAssert from "node:assert/strict";
+ 
+ import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+ import { expect, it } from "@effect/vitest";
+ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+ import * as Effect from "effect/Effect";
++import * as Exit from "effect/Exit";
+ import * as Schema from "effect/Schema";
+ import { vi } from "vite-plus/test";
+ 
+-import { npmReleaseAtom } from "./npmRelease";
++import { npmReleaseAtom, npmReleaseFailureMessage } from "./npmRelease";
+ import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
+ import { serverEnvironment } from "./server";
+ 
+@@ -26,7 +28,11 @@ const first = EnvironmentId.make("first");
+ const second = EnvironmentId.make("second");
+ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+ 
+-const configFor = (environmentId: EnvironmentId | null, supported = true) =>
++const configFor = (
++  environmentId: EnvironmentId | null,
++  supported = true,
++  releaseRepository: string | null = CLI_RELEASE_REPOSITORY,
++) =>
+   decodeServerConfig({
+     environment: {
+       environmentId,
+@@ -57,6 +63,7 @@ const configFor = (environmentId: EnvironmentId | null, supported = true) =>
+       otlpMetricsEnabled: false,
+     },
+     settings: {},
++    ...(releaseRepository === null ? {} : { releaseRepository }),
+   });
+ 
+ function setup(supported = true) {
+@@ -104,3 +111,54 @@ it.effect(
+       }
+     }),
+ );
++
++it.effect.each([null, first])(
++  "asks a connected server that reads this build's releases when the primary cannot (%s)",
++  (primary) =>
++    Effect.gen(function* () {
++      const query = setup();
++      vi.mocked(serverEnvironment.configValueAtom).mockImplementation((environmentId) =>
++        Atom.make(configFor(environmentId, true, environmentId === first ? null : undefined)),
++      );
++      query.mockImplementation(() => Atom.make(AsyncResult.success({ version })));
++      const registry = AtomRegistry.make();
++      const release = npmReleaseAtom("nightly");
++      NodeAssert.ok(
++        Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom),
++        "Expected the mocked primary environment atom to be writable.",
++      );
++      registry.set(primaryEnvironmentIdAtom, primary);
++      const unmount = registry.mount(release);
++      try {
++        const found = yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true });
++        expect(found).toEqual({ version });
++        expect(query.mock.calls.map(([input]) => input.environmentId)).toEqual([second]);
++      } finally {
++        unmount();
++        registry.dispose();
++      }
++    }),
++);
++
++it.effect("says a server must be updated first when none reads this build's releases", () =>
++  Effect.gen(function* () {
++    const query = setup();
++    vi.mocked(serverEnvironment.configValueAtom).mockImplementation((environmentId) =>
++      Atom.make(configFor(environmentId, true, null)),
++    );
++    const registry = AtomRegistry.make();
++    const release = npmReleaseAtom("nightly");
++    const unmount = registry.mount(release);
++    try {
++      const found = yield* AtomRegistry.getResult(registry, release).pipe(Effect.exit);
++      NodeAssert.ok(Exit.isFailure(found), "Expected the lookup to fail.");
++      expect(npmReleaseFailureMessage(found.cause)).toBe(
++        "Could not check for releases: No connected server supports this check. Update one first.",
++      );
++      expect(query).not.toHaveBeenCalled();
++    } finally {
++      unmount();
++      registry.dispose();
++    }
++  }),
++);
+diff --git a/apps/web/src/state/npmRelease.ts b/apps/web/src/state/npmRelease.ts
+index e38ce96564ba1ee3991afb709c5da965f7ed22f4..dc888f8f9e93de12ada245e41318050ff319ad2a 100644
+--- a/apps/web/src/state/npmRelease.ts
++++ b/apps/web/src/state/npmRelease.ts
+@@ -1,4 +1,5 @@
+ import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+ import * as Cause from "effect/Cause";
+ import * as Effect from "effect/Effect";
+ import * as Option from "effect/Option";
+@@ -20,7 +21,9 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
+       reason: msg("Connect to this server to check releases."),
+     });
+   }
+-  return config.environment.capabilities.npmReleaseLookup === true
++  // A server that reports no repository still answers with the npm versions of upstream's package.
++  return config.environment.capabilities.npmReleaseLookup === true &&
++    config.releaseRepository === CLI_RELEASE_REPOSITORY
+     ? null
+     : new ServerNpmReleaseError({
+         reason: msg(
+@@ -46,9 +49,10 @@ export function npmReleaseFailureMessage(
+ export const npmReleaseAtom = Atom.family((spec: string) =>
+   Atom.make((get) => {
+     const primary = get(primaryEnvironmentIdAtom);
+-    // With the desktop's local server turned off there is no primary, so a connected server answers.
+-    const candidates =
+-      primary === null ? get(environmentSummaries.connectedEnvironmentIdsAtom) : [primary];
++    // A connected server answers when the primary cannot: it is an older build, or the desktop's
++    // local server is turned off.
++    const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
++    const candidates = primary === null ? connected : [primary, ...connected];
+     const environmentId =
+       candidates.find(
+         (id) => unsupportedLookup(get(serverEnvironment.configValueAtom(id))) === null,
+diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
+index 8c2efff46e768cf483322387434350f62158bae1..c978dc5df34dc8f1194ccaf575aae3d58c8cfe4c 100644
+--- a/packages/contracts/src/server.ts
++++ b/packages/contracts/src/server.ts
+@@ -1223,6 +1223,8 @@ export const ServerConfig = Schema.Struct({
+   settings: ServerSettingsFullWire,
+   /** Present when an administrator's policy file manages this environment. */
+   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
++  /** The GitHub repository this server's updater installs releases from. Older servers omit it. */
++  releaseRepository: Schema.optionalKey(Schema.String),
+   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
+   /**
+    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
+diff --git a/packages/shared/src/cliRelease.test.ts b/packages/shared/src/cliRelease.test.ts
+index e654c551a7aa0d9b70213ee84ae05c357f5ee38a..9244f9237cee23a4537110b96a42564fe0581a8a 100644
+--- a/packages/shared/src/cliRelease.test.ts
++++ b/packages/shared/src/cliRelease.test.ts
+@@ -1,6 +1,11 @@
+ import { describe, expect, it } from "vite-plus/test";
+ 
+-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
++import {
++  cliArchiveTarCommand,
++  newestCliReleaseVersion,
++  parseChecksums,
++  sharesReleaseRepository,
++} from "./cliRelease.ts";
+ 
+ describe("cliRelease", () => {
+   it("parses sha256sum output including binary-mode markers", () => {
+@@ -25,6 +30,15 @@ describe("cliRelease", () => {
+     expect(cliArchiveTarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
+   });
+ 
++  it("counts a server that reports no repository as one of rockface-dev/t3code", () => {
++    const first = "rockface-dev/t3code";
++    const other = "example/other";
++    expect(sharesReleaseRepository(undefined, first)).toBe(true);
++    expect(sharesReleaseRepository(undefined, other)).toBe(false);
++    expect(sharesReleaseRepository(first, other)).toBe(false);
++    expect(sharesReleaseRepository(other, other)).toBe(true);
++  });
++
+   it("picks the newest non-draft release on the requested channel", () => {
+     const releases = [
+       { tag_name: "v1.2.4-preview.20260912.9", draft: true },
+diff --git a/packages/shared/src/cliRelease.ts b/packages/shared/src/cliRelease.ts
+index 8b7cf602bfb4f77199bd2ec2e52f548a5a102028..097c2722b5738911c990c0e4f368d34c7638c831 100644
+--- a/packages/shared/src/cliRelease.ts
++++ b/packages/shared/src/cliRelease.ts
+@@ -3,7 +3,10 @@ import * as Schema from "effect/Schema";
+ 
+ import { compareSemverVersions } from "./semver.ts";
+ 
+-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
++export const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
++/** Where the servers from before `ServerConfig.releaseRepository` were released. A fact about
++ * them, so it stays when this build's own repository changes. */
++const UNREPORTED_RELEASE_REPOSITORY = "rockface-dev/t3code";
+ export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+ export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
+ export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+@@ -78,6 +81,15 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
+   return checksums;
+ }
+ 
++/** Whether a server's updater looks for releases where `ownRepository`'s build does. If not, it
++ * cannot find the versions this build offers. */
++export function sharesReleaseRepository(
++  serverRepository: string | undefined,
++  ownRepository: string = CLI_RELEASE_REPOSITORY,
++): boolean {
++  return (serverRepository ?? UNREPORTED_RELEASE_REPOSITORY) === ownRepository;
++}
++
+ export type CliReleaseChannel = "stable" | "nightly" | "preview";
+ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
+   "stable",

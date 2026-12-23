@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 21:12:48 -0600
+Subject: [PATCH] web: no star prompt while it would star upstream under this
+ fork's name
+
+Intent: after five sent messages the app asks for a GitHub star and stars pingdotgg/t3code in place. In this build the question carries the fork's own name, so it would ask for a star for one project and give it to another. Off until the prompt names the repository it stars.
+
+Kind: fork-only
+
+Check: apps/web/src/branding.ts has GITHUB_STAR_PROMPT false, and useComposerSend.ts counts a sent message for the prompt only when it is true. The prompt's own tests are unchanged.
+Fork-Patch: hide-github-star-prompt.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
+index a007165acd7e459ac3c0916dc6320106475bdc4e..1369c01f9a4b3b586230bdd0f5068a7360c240c6 100644
+--- a/apps/web/src/branding.ts
++++ b/apps/web/src/branding.ts
+@@ -37,3 +37,5 @@ export const MOBILE_APP_URL = "https://t3.codes/mobile";
+ // this build's T3 Connect. While false, the store links, their QR codes and the Welcome page's
+ // phone setup stay hidden.
+ export const MOBILE_APP_PUBLISHED = false;
++// The star prompt stars upstream's repository, in this build under the fork's own name. Off until it names the fork's.
++export const GITHUB_STAR_PROMPT = false;
+diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
+index bd910012f5737e161a277a601398a7629a8a90de..fae669b285b6017f110b60e2a6389c8acd7fdfbe 100644
+--- a/apps/web/src/components/chat/useComposerSend.ts
++++ b/apps/web/src/components/chat/useComposerSend.ts
+@@ -68,6 +68,7 @@ import {
+   type ComposerSubmissionIntent,
+   collapseExpandedComposerCursor,
+ } from "../../composer-logic";
++import { GITHUB_STAR_PROMPT } from "../../branding";
+ import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+ import { recordPromptSent } from "../GitHubStarPrompt";
+ import { stackedThreadToast, toastManager } from "../ui/toast";
+@@ -1830,7 +1831,7 @@ export function useComposerSend(input: ComposerSendInput) {
+           if (submissionIntent === "background") handleNewThreadInActiveProject();
+           else advanceToNextThread?.();
+         }
+-        void recordPromptSent(environmentId);
++        if (GITHUB_STAR_PROMPT) void recordPromptSent(environmentId);
+       }
+     }
+ 

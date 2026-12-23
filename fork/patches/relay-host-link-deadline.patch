@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:40:34 -0600
+Subject: [PATCH] relay: a host's enrollment link may take 25 s
+
+Intent: the relay spends a host's approval before it provisions the Cloudflare tunnel, and cuts every request at 9 s. Cloudflare calls that add up to more than 9 s (each may take 8 s) then end the link with a 504 after the approval is spent, and the person must run the connect command and approve again: 2 of our 19 enrolments, both cut at 9.009 s with the tunnel configuration call at 7.9 s. The host's link route (POST only) gets the 25 s the webhook routes already have; the host waits two minutes for it. The signed-in link keeps 9 s, since the mobile app stops waiting at 10 s.
+
+Kind: fork-only
+
+Check: infra/relay/stories/SlowHostLink.story.ts: 1.2 s of tunnel creation plus a 7.9 s configuration (9.1 s, each under Cloudflare's 8 s) links; a call that does not answer is still running at 24.9 s and cut at 25 s.
+Fork-Patch: relay-host-link-deadline.patch
+
+diff --git a/infra/relay/src/http/Api.ts b/infra/relay/src/http/Api.ts
+index dffd3889e2afad8171fcd2dd0911c58901592917..3df3d4d2d70e68a9c69cb8c5384055dc0591c715 100644
+--- a/infra/relay/src/http/Api.ts
++++ b/infra/relay/src/http/Api.ts
+@@ -179,6 +179,14 @@ export const layerDocsRedirectRoute = HttpRouter.add(
+ const RELAY_REQUEST_DEADLINE_MS = 9_000;
+ /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
+ const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
++/**
++ * A host's enrollment link spends its approval before provisioning, where one Cloudflare call
++ * may take 8 s; the host waits two minutes. The signed-in link keeps 9 s: mobile stops at 10 s.
++ */
++const RELAY_HOST_LINK_REQUEST_DEADLINE_MS = 25_000;
++const isRelayHostLink = (request: HttpServerRequest.HttpServerRequest): boolean =>
++  request.method === "POST" &&
++  /^\/v1\/host-requests\/[^/]+\/link$/.test(new URL(request.url, "http://relay.invalid").pathname);
+ 
+ const relayRequestDeadline = <E, R>(
+   httpEffect: Effect.Effect<
+@@ -262,7 +270,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
+       Effect.andThen(
+         relayRequestDeadline(
+           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
+-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
++          isHook
++            ? RELAY_HOOK_REQUEST_DEADLINE_MS
++            : isRelayHostLink(request)
++              ? RELAY_HOST_LINK_REQUEST_DEADLINE_MS
++              : RELAY_REQUEST_DEADLINE_MS,
+         ),
+       ),
+     ),
+diff --git a/infra/relay/stories/SlowHostLink.story.ts b/infra/relay/stories/SlowHostLink.story.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4708af26092f76574904fd00965bab5ee5fbdee4
+--- /dev/null
++++ b/infra/relay/stories/SlowHostLink.story.ts
+@@ -0,0 +1,106 @@
++import { describe, expect, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
++import * as Queue from "effect/Queue";
++import * as TestClock from "effect/testing/TestClock";
++
++import * as Story from "../testkit/story/Story.ts";
++
++/** Until `ready()` holds, woken by `signal`, or until the request has already answered. */
++const settle = <A, E>(
++  signal: Queue.Queue<void>,
++  ready: () => boolean,
++  request: Fiber.Fiber<A, E>,
++) =>
++  Effect.raceFirst(
++    Effect.gen(function* () {
++      while (!ready()) yield* Queue.take(signal);
++    }),
++    Effect.asVoid(Fiber.await(request)),
++  );
++
++/**
++ * The recorded failure: about 1.2 s of earlier Cloudflare calls, then a 7.9 s tunnel
++ * configuration, each under Cloudflare's own 8 s limit and 9.1 s in all.
++ */
++const linkThroughSlowCloudflare = (box: Story.HostRef): Story.StoryStep => ({
++  kind: "host",
++  summary: "host links while Cloudflare takes 1.2 s to create the tunnel and 7.9 s to configure it",
++  run: Effect.fn("linkThroughSlowCloudflare")(function* (state: Story.StoryState) {
++    const cloudflare = state.ctx.cloudflare;
++    const created = yield* Queue.unbounded<void>();
++    let creating = 0;
++    cloudflare.onTunnelOp = (op) =>
++      op === "tunnel.create"
++        ? Effect.sync(() => {
++            creating += 1;
++            Queue.offerUnsafe(created, undefined);
++          }).pipe(Effect.andThen(Effect.sleep("1200 millis")))
++        : undefined;
++    const slow = cloudflare.slowTunnelOp;
++    if (slow === undefined) return yield* Effect.die("slow tunnel.putConfiguration first");
++    const request = yield* Effect.forkChild(Story.Host.linkEnrollment(box).run(state));
++    yield* settle(created, () => creating > 0, request);
++    yield* TestClock.adjust("1200 millis");
++    yield* settle(slow.changes, () => slow.waiting > 0, request);
++    yield* TestClock.adjust("7900 millis");
++    yield* Fiber.join(request);
++    cloudflare.onTunnelOp = undefined;
++  }),
++});
++
++/** Holds Cloudflare's slowed call until just before 25 s, checks it is still running, then 25 s. */
++const linkCutAt25Seconds = (box: Story.HostRef): Story.StoryStep => ({
++  kind: "host",
++  summary: "host links while Cloudflare does not answer",
++  run: Effect.fn("linkCutAt25Seconds")(function* (state: Story.StoryState) {
++    const slow = state.ctx.cloudflare.slowTunnelOp;
++    if (slow === undefined) return yield* Effect.die("slow tunnel.putConfiguration first");
++    const request = yield* Effect.forkChild(Story.Host.linkEnrollment(box).run(state));
++    yield* settle(slow.changes, () => slow.waiting > 0, request);
++    yield* TestClock.adjust("24900 millis");
++    expect(slow.waiting).toBe(1);
++    yield* TestClock.adjust("100 millis");
++    yield* Fiber.join(request);
++  }),
++});
++
++const approved = (owner: Story.UserRef, box: Story.HostRef): ReadonlyArray<Story.StoryStep> => [
++  Story.User.exists(owner),
++  Story.Host.requestEnrollment(box),
++  Story.ok({ status: "pending" }),
++  Story.User.approveHostRequest(owner, box),
++  Story.ok(),
++  Story.Host.pollEnrollment(box),
++  Story.ok({ status: "approved" }),
++];
++
++describe("Spec: a host's enrollment link while Cloudflare is slow", () => {
++  const story = Story.make({ name: "slow-host-link", startTime: "2026-12-22T12:00:00.000Z" });
++
++  it.effect("links when provisioning takes 9.1 s, past the API's 9 s", () => {
++    const owner = Story.User.ref("user_slow_host_link", { email: "owner@example.test" });
++    const box = Story.Host.ref("env-slow-host-link");
++
++    return story(
++      approved(owner, box),
++      Story.Cloudflare.slowTunnelOp("tunnel.putConfiguration", "7900 millis"),
++      linkThroughSlowCloudflare(box),
++      Story.ok({ cloudUserId: owner.userId }),
++      Story.Host.pollEnrollment(box),
++      Story.ok({ status: "linked", challenge: null }),
++    );
++  });
++
++  it.effect("is cut at 25 s", () => {
++    const owner = Story.User.ref("user_stuck_host_link", { email: "owner@example.test" });
++    const box = Story.Host.ref("env-stuck-host-link");
++
++    return story(
++      approved(owner, box),
++      Story.Cloudflare.slowTunnelOp("tunnel.putConfiguration", "60 seconds"),
++      linkCutAt25Seconds(box),
++      Story.status(504, { error: "relay_request_deadline_exceeded" }),
++    );
++  });
++});
