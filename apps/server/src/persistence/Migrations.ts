@@ -616,6 +616,11 @@ export function checkMigrationHistory(
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
+  if (unknown && unknown.id > BUILD_MIGRATION_HEAD) {
+    return {
+      reason: `This database has a step that this version of T3 Code does not know (${unknown.id}_${unknown.name}; it knows them up to ${BUILD_MIGRATION_HEAD}), so a newer version has probably upgraded it. The database was left as it is. Use the version that upgraded it or a newer one, or put back a copy of the data from before the update ("Go back to the version before" in docs/user/updating.md).`,
+    };
+  }
   if (unknown) {
     return {
       reason: `This T3 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${BUILD_MIGRATION_HEAD}. Start the build that wrote the database or update to a release that includes this migration.`,
