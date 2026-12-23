@@ -166,6 +166,16 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
+
+  it("copies an update command for a server that cannot update itself", async () => {
+    using _state = setup();
+    await using screen = await renderAction({ selfUpdate: null, installation: { kind: "npx" } });
+    await click(screen, "Copy update command");
+    expect(testState.clipboard).toHaveBeenCalledExactlyOnceWith("t3 update 0.0.31");
+    expect(testState.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Update command copied" }),
+    );
+  });
 });
 
 describe("ServerUpdatesAction", () => {
