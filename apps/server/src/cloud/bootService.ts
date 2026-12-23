@@ -1923,7 +1923,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const normalizeUnit = (contents: string) =>
       manager.kind === "launchd"
         ? contents.replace(/(<key>PATH<\/key>\n\s*<string>)[^<]*(<\/string>)/, "$1$2")
-        : contents;
+        : // Only a label: the version before the update wrote the unit, perhaps under another name.
+          contents.replace(/^Description=.*$|<Description>[^<]*<\/Description>/m, "");
     const problems: BootServiceProblem[] =
       manager.kind === "systemd"
         ? [...(yield* readSystemdProblems(true))]
