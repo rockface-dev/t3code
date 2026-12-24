@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -29,6 +30,7 @@ import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
+import { expectedErrorText } from "./cli/expectedError.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
 import type { serviceCommand } from "./cli/service.ts";
 import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
@@ -461,11 +463,16 @@ export function runCli() {
     Effect.scoped,
     Effect.provide(layerCliRuntime),
     // runMain reports a fatal error with console.log, which corrupts `--json` output on stdout.
-    Effect.tapCause((cause) =>
-      Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
-        ? Effect.void
-        : Effect.logError(cause).pipe(Effect.provideService(References.LogToStderr, true)),
-    ),
+    Effect.tapCause((cause) => {
+      if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) {
+        return Effect.void;
+      }
+      // Fork: a person gets the sentence; a log, a pipe or a file still gets the trace.
+      const text = process.stderr.isTTY ? expectedErrorText(cause) : undefined;
+      return text === undefined
+        ? Effect.logError(cause).pipe(Effect.provideService(References.LogToStderr, true))
+        : Console.error(text);
+    }),
     NodeRuntime.runMain({
       disableErrorReporting: true,
       teardown: (exit, onExit) => {
