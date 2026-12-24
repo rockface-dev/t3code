@@ -1,4 +1,4 @@
-import { onLocaleChange, setLocale } from "gt-react";
+import { getLocale, onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
@@ -23,6 +23,8 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
   }
   if (requested !== selection) return;
   started = true;
+  // Screen readers choose their pronunciation by the page's language; index.html only says English.
+  document.documentElement.lang = getLocale();
   applyFormatting(next);
 }
 
