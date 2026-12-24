@@ -188,9 +188,9 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     description:
       "p90 Postgres query time over 15 min, in ms. Every relay request runs several queries in sequence, so this sets how close provisioning gets to the 9 s deadline. Healthy: ~200 ms.",
     query: (dataset) =>
-      `['${dataset}']\n| where name == "postgres"\n| summarize p90 = percentile(duration, 90)\n| project p90_ms = p90 / 1000000`,
+      `['${dataset}']\n| where name in ("postgres", "postgresql")\n| summarize p90 = percentile(duration, 90)\n| project p90_ms = todouble(p90) / 1000000.0`,
     operator: "Above",
-    threshold: 500,
+    threshold: 1000, // upstream: 500
     rangeMinutes: 15,
     triggerFromNRuns: 2,
   },
