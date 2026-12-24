@@ -17,6 +17,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { darkTheme, textContrast } from "../../../test/contrast";
 import { act, render } from "../../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
@@ -302,6 +303,19 @@ async function mountWelcome() {
     </RegistryContext.Provider>,
   );
 }
+
+it("shows its quiet lines dark enough to read, in both default themes", async () => {
+  setup([agent("codex", "Codex", notInstalled)]);
+  await using screen = await mountWelcome();
+  const lines = [
+    screen.getByText("Projects · after your first agent is ready"),
+    screen.getByRole("link", { name: "privacy policy" }),
+  ].map((line) => line.element());
+  const contrasts = () => lines.map(textContrast);
+  expect(Math.min(...contrasts())).toBeGreaterThanOrEqual(4.5);
+  using _dark = darkTheme();
+  expect(Math.min(...contrasts())).toBeGreaterThanOrEqual(4.5);
+});
 
 const claudeBrowser = (acceptsCallback: boolean): Partial<ProviderAuthState> => ({
   methods: [

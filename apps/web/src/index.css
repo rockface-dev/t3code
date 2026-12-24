@@ -1339,7 +1339,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
   --accent: var(--color-zinc-100);
   --accent-foreground: var(--color-zinc-900);
-  --error: var(--color-red-500);
+  --error: var(--color-red-600);
   --error-foreground: var(--color-red-700);
   --tool-error-icon: var(--error);
   --error-surface: color-mix(in srgb, var(--error) 8%, transparent);

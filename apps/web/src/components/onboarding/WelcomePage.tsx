@@ -365,7 +365,7 @@ export function WelcomePage({
               {projectsOpen ? (
                 <span />
               ) : (
-                <span className="text-sm text-muted-foreground/60">
+                <span className="text-sm text-muted-foreground">
                   {gt`Projects · after your first agent is ready`}
                 </span>
               )}
@@ -454,7 +454,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const telemetryOff =
     managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   return (
-    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground">
       {telemetryOff === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To change the level
