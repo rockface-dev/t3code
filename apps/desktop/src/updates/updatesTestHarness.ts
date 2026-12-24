@@ -42,6 +42,8 @@ export interface UpdatesHarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
+  /** The packaged app-update.yml; without one the feed is unconfigured. */
+  readonly appUpdateYml?: string;
   readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
@@ -265,7 +267,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       : DesktopAppSettings.layer;
 
   const updateRestartMarkers = new Set<string>();
-  const updateMarkerContents = new Map<string, string>();
+  const updateMarkerContents = new Map<string, string>(
+    options.appUpdateYml === undefined
+      ? []
+      : [["/missing/resources/app-update.yml", options.appUpdateYml]],
+  );
   const installRecords = new Map<string, string>();
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
