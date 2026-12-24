@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  CLI_RELEASES_PAGE_URL,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
@@ -148,7 +149,13 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
             cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t3 releases.", cause: error });
+        return new CliUpdateError({
+          reason:
+            status === 403 || status === 429
+              ? "GitHub limits how often one address may ask for releases. Try again in an hour."
+              : `Could not list t3 releases. Check the connection, or see ${CLI_RELEASES_PAGE_URL}.`,
+          cause: error,
+        });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
@@ -680,16 +687,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           }),
         );
       }
-      if (githubToken === undefined) {
-        return Effect.fail(
-          new CliUpdateError({
-            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
-          }),
-        );
-      }
+      // Fork: every release here is public, so a token never helps.
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
+          reason: `There is no t3@${targetVersion} for this machine. See ${CLI_RELEASES_PAGE_URL} for the versions there are.`,
         }),
       );
     }),
