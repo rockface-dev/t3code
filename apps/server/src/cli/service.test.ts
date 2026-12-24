@@ -14,6 +14,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
+import { besideRunningServer } from "./waitForServer.testkit.ts";
 
 const status = {
   supported: true,
@@ -126,6 +127,7 @@ it.layer(layerTest)("service commands", (it) => {
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
+        besideRunningServer(baseDir),
         Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
