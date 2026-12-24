@@ -427,12 +427,13 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
 
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
-  Effect.logInfo("Authentication required. Open T3 Code using the pairing URL.").pipe(
-    Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)),
-  );
+  Effect.logInfo(
+    "T3 Code is running. Open the link below in a browser on this computer. To use it from another computer, stop it with Ctrl+C and run `t3 up`.",
+  ).pipe(Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)));
 
 // Pairing tokens belong only in announceStartupPairingUrl's stdout output.
-export const logBrowserAutoOpenUnavailable = Effect.logInfo("browser auto-open unavailable", {
+// Fork: debug, so the link stays the last line printed where no browser opens (a bare server).
+export const logBrowserAutoOpenUnavailable = Effect.logDebug("browser auto-open unavailable", {
   hint: "Open the pairing URL above in your browser.",
 });
 

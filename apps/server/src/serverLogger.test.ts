@@ -152,10 +152,11 @@ describe("ServerLoggerLive", () => {
         );
 
         const body = bodies.join("\n");
-        assert.include(body, "Authentication required");
+        assert.include(body, "To use it from another computer");
         assert.notInclude(body, pairingToken);
         const printed = yield* printedLines;
-        assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${pairingUrl}`));
+        // Fork: also where no browser opens, the link is the last thing printed.
+        assert.strictEqual(printed.at(-1)?.trim(), `pairingUrl: ${pairingUrl}`);
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 
@@ -225,7 +226,7 @@ describe("ServerLoggerLive", () => {
             ),
           ),
         );
-        const { spans } = yield* logInSpanThrough({}, failingLaunch);
+        const { spans } = yield* logInSpanThrough({ logLevel: "Debug" }, failingLaunch);
 
         const recorded = JSON.stringify(
           spans.map((span) => ({

@@ -753,7 +753,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
-    : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
+    : // Fork: a new home runs over a hundred, whose names buried the link printed after them.
+      Effect.annotateCurrentSpan({ migrations }).pipe(
+        Effect.andThen(Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE)),
+      );
 
   return executedMigrations;
 });
