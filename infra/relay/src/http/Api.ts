@@ -225,19 +225,17 @@ const PRIVATE_REQUEST_HEADER =
   /^(user-agent|cf-connecting-ip|cf-connecting-ipv6|cf-pseudo-ipv4|x-forwarded-for|x-real-ip|true-client-ip|forwarded)$/i;
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
 
-// Where the request entered Cloudflare's network. The Worker runs near its
-// database, not at this edge, so these are the only way to split relay
-// latency by where users are.
+// The continent where the request entered Cloudflare's network, for the
+// dashboard's latency by continent. Not the country or data center: nothing
+// reads them, and they stay beside a user's id for as long as the spans do.
 const annotateRelayEdgeLocation = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const cf: unknown = request.source instanceof Request ? Reflect.get(request.source, "cf") : null;
   if (typeof cf !== "object" || cf === null) return;
-  const attributes: Record<string, string> = {};
-  for (const key of ["colo", "country", "continent"] as const) {
-    const value: unknown = Reflect.get(cf, key);
-    if (typeof value === "string" && value) attributes[`relay.edge.${key}`] = value;
+  const continent: unknown = Reflect.get(cf, "continent");
+  if (typeof continent === "string" && continent) {
+    yield* Effect.annotateCurrentSpan({ "relay.edge.continent": continent });
   }
-  yield* Effect.annotateCurrentSpan(attributes);
 });
 
 // The method-named server span is created below; this wrapper must not add another span.
