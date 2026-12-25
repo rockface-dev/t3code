@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 07:06:26 -0600
+Subject: [PATCH] relay: the "database slow" warning reads the query spans
+ again
+
+Intent: the relay's query spans are called "postgresql", and the monitor asked for "postgres", so it found nothing and could never warn. It takes both names. It also makes a number of the result: since Axiom's query version 2026-09-25 a percentile of durations is a timespan, and one divided by 1000000 is still a timespan (427 ns, not 427), so the limit in milliseconds had no number to be compared with. The limit goes from 500 to 1000 ms, because with it at 500 a healthy small deployment would warn every day: over 8 days (735 quarter-hours) the p90 here had a median of 438 ms and a highest value of 631 ms. The same name in the dashboard's chart "Postgres query time" is left as upstream has it.
+
+Kind: temporary. Drop the name when upstream's monitor asks for "postgresql"; the limit stays the fork's.
+
+Check: run the monitor's query in Axiom over the last 15 minutes: it gives a number of type float (a few hundred), not an empty table and not a timespan. The relay deploy's plan shows the new query and limit.
+Fork-Patch: relay-database-slow-warning.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/infra/relay/src/monitoring.ts b/infra/relay/src/monitoring.ts
+index 4bd0e054fec0182d3f06336184522a31e3a276f8..e40d4b5f69dc61510de876c01e4810718173582c 100644
+--- a/infra/relay/src/monitoring.ts
++++ b/infra/relay/src/monitoring.ts
+@@ -190,5 +190,5 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
+     query: (dataset) =>
+-      `['${dataset}']\n| where name == "postgres"\n| summarize p90 = percentile(duration, 90)\n| project p90_ms = p90 / 1000000`,
++      `['${dataset}']\n| where name in ("postgres", "postgresql")\n| summarize p90 = percentile(duration, 90)\n| project p90_ms = todouble(p90) / 1000000.0`,
+     operator: "Above",
+-    threshold: 500,
++    threshold: 1000, // upstream: 500
+     rangeMinutes: 15,

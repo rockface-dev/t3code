@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:35:32 -0600
+Subject: [PATCH] desktop: an unpacked AppImage of this repository is offered
+ updates
+
+Intent: a copy of the Linux AppImage that a user unpacked cannot update itself, so the updater checks for it and offers the newer release as a manual download. It did that only when the packaged feed (app-update.yml) named upstream's repository, spelled out in DesktopUpdates.ts, so every copy unpacked from our AppImage had updates turned off. The feed is now compared with CLI_RELEASE_REPOSITORY, the repository this build's own releases come from. The other conditions stay as they are: Linux, packaged, not a .deb, no APPIMAGE, no managed policy, and an AppRun that the user owns and root does not, so a package manager's copy is still left to the package manager.
+
+Kind: fork-only
+
+Check: apps/desktop/src/updates/DesktopUpdates.releaseRepository.test.ts, a file of our own. It turns mock updates off, because they accept any feed; upstream's harness gets an option for the text of app-update.yml.
+
+The rest of the way was ours already: the check reads the feed file that each of our releases carries, and "Open downloads" opens our releases page (desktopDownloadPage). Not covered: the words beside that button also name a .deb, which we do not publish.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Fork-Patch: desktop-unpacked-appimage-own-releases.patch
+
+diff --git a/apps/desktop/src/updates/DesktopUpdates.releaseRepository.test.ts b/apps/desktop/src/updates/DesktopUpdates.releaseRepository.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..485c2bd27a52f1461a443953ef84bee57545e496
+--- /dev/null
++++ b/apps/desktop/src/updates/DesktopUpdates.releaseRepository.test.ts
+@@ -0,0 +1,99 @@
++import { assert, describe, it } from "@effect/vitest";
++import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
++import * as Effect from "effect/Effect";
++import * as Ref from "effect/Ref";
++
++import * as DesktopState from "../app/DesktopState.ts";
++import { unmanagedUpdatePolicy } from "./DesktopUpdatePolicy.ts";
++import * as DesktopUpdates from "./DesktopUpdates.ts";
++import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
++
++const [ownOwner = "", ownRepo = ""] = CLI_RELEASE_REPOSITORY.split("/");
++
++// The keys and their order are those of the app-update.yml in a published nightly AppImage.
++const packagedFeed = (owner: string, repo: string, provider = "github") =>
++  `owner: ${owner}
++repo: ${repo}
++provider: ${provider}
++releaseType: prerelease
++channel: nightly
++updaterCacheDirName: t3code-updater
++`;
++
++/** Starts a packaged Linux nightly on its real feed: mock updates would accept any feed. */
++const start = (options: UpdatesHarnessOptions) => {
++  const harness = makeHarness({
++    platform: "linux",
++    extractedAppImage: true,
++    appVersion: "0.1.17-nightly.20261217.901902",
++    savedChannel: "nightly",
++    appUpdateYml: packagedFeed(ownOwner, ownRepo),
++    ...options,
++    env: { T3CODE_DESKTOP_MOCK_UPDATES: "false", ...options.env },
++  });
++  const run = Effect.gen(function* () {
++    const updates = yield* DesktopUpdates.DesktopUpdates;
++    const desktop = yield* DesktopState.DesktopState;
++    yield* updates.configure;
++    const { checked } = yield* updates.check("menu");
++    harness.emit("update-available", { version: "0.1.18-nightly.20261223.901536" });
++    yield* flushCallbacks;
++    return {
++      checked,
++      state: yield* updates.getState,
++      canInstall: yield* Ref.get(desktop.canInstallUpdates),
++      downloadAccepted: (yield* updates.download).accepted,
++    };
++  });
++  return Effect.scoped(run).pipe(Effect.provide(harness.layer));
++};
++
++describe("DesktopUpdates release repository", () => {
++  it.effect("offers an extracted AppImage of this repository a manual download", () =>
++    Effect.gen(function* () {
++      const { checked, state, canInstall, downloadAccepted } = yield* start({});
++      assert.isTrue(checked);
++      assert.equal(state.status, "manual");
++      assert.equal(state.availableVersion, "0.1.18-nightly.20261223.901536");
++      assert.equal(state.channel, "nightly");
++      assert.isFalse(state.enabled);
++      assert.isFalse(canInstall);
++      assert.isFalse(downloadAccepted);
++    }),
++  );
++
++  it.effect.each([
++    { label: "another repository", appUpdateYml: packagedFeed("someone-else", "another-app") },
++    { label: "a repository of the same name", appUpdateYml: packagedFeed("someone-else", ownRepo) },
++    {
++      label: "a repository of the same owner",
++      appUpdateYml: packagedFeed(ownOwner, "another-app"),
++    },
++    { label: "another provider", appUpdateYml: packagedFeed(ownOwner, ownRepo, "gitlab") },
++    // As the AUR package installs it.
++    { label: "a copy that the system owns", extractedAppImage: false },
++    {
++      label: "a machine with a managed update policy",
++      policy: { ...unmanagedUpdatePolicy, message: "Your organization manages updates." },
++    },
++  ])("leaves updates off for $label", ({ label: _label, ...options }) =>
++    Effect.gen(function* () {
++      const { checked, state } = yield* start(options);
++      assert.isFalse(checked);
++      assert.equal(state.status, "disabled");
++      assert.isNull(state.availableVersion);
++    }),
++  );
++
++  it.effect.each([
++    { label: "a .deb install", packageType: "deb\n" },
++    { label: "the AppImage itself", env: { APPIMAGE: "/apps/T3-Code.AppImage" } },
++  ])("still installs updates for $label", ({ label: _label, ...options }) =>
++    Effect.gen(function* () {
++      const { state, canInstall } = yield* start(options);
++      assert.equal(state.status, "available");
++      assert.isTrue(state.enabled);
++      assert.isTrue(canInstall);
++    }),
++  );
++});
+diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
+index 9c7a241fc6c1823c0e3b5dcf6fb923f5ebad7031..db0aa7f6c670201abbe313fa3328652f563e5bee 100644
+--- a/apps/desktop/src/updates/DesktopUpdates.ts
++++ b/apps/desktop/src/updates/DesktopUpdates.ts
+@@ -54,3 +54,3 @@ import {
+ } from "./releaseNotes.ts";
+-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
++import { CLI_RELEASE_REPOSITORY, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+ import { compareSemverVersions } from "@t3tools/shared/semver";
+@@ -513,3 +513,3 @@ export const make = Effect.gen(function* () {
+     appUpdateYmlConfig,
+-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
++    (feed) => feed.provider === "github" && `${feed.owner}/${feed.repo}` === CLI_RELEASE_REPOSITORY,
+   );
+diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
+index 36557cc5b74789e1283e8f7abdcb64411df5297c..efd9a67aafcded45aa6f94441e58a45cce423f9b 100644
+--- a/apps/desktop/src/updates/updatesTestHarness.ts
++++ b/apps/desktop/src/updates/updatesTestHarness.ts
+@@ -44,2 +44,4 @@ export interface UpdatesHarnessOptions {
+   readonly packageType?: string | undefined;
++  /** The packaged app-update.yml; without one the feed is unconfigured. */
++  readonly appUpdateYml?: string;
+   readonly extractedAppImage?: boolean;
+@@ -267,3 +269,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+   const updateRestartMarkers = new Set<string>();
+-  const updateMarkerContents = new Map<string, string>();
++  const updateMarkerContents = new Map<string, string>(
++    options.appUpdateYml === undefined
++      ? []
++      : [["/missing/resources/app-update.yml", options.appUpdateYml]],
++  );
+   const installRecords = new Map<string, string>();

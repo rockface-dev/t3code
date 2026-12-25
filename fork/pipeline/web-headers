@@ -1,0 +1,8 @@
+# The app can approve agents and start threads in one click, so no other site may frame it. The
+# server sends the same two with its own copy of the app (SPA_FRAME_HEADERS, apps/server/src/http.ts).
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+
+/.well-known/apple-app-site-association
+  Content-Type: application/json

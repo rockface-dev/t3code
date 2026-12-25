@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 21:59:03 -0600
+Subject: [PATCH] web: promise no phone app until this build has its own
+
+Intent: Settings (the Mobile app row and its search entry) and the Welcome page's Phone section must not send people to upstream's App Store and Google Play apps, which connect to upstream's T3 Connect, not this build's. Nor may another text promise a phone app: the Welcome page row in Settings loses its sentence about setting up a phone, and "Publish agent activity" says that the relay stores what it sends and that no notification comes of it yet. In the T3 Connect setup that switch starts off, where upstream has it on; as upstream has it, a working link of the same account shows what was chosen for it, and a new, revoked or other account's link does not. There the sentence is tied to its switch, so a screen reader says what is sent before someone turns it on. One flag, MOBILE_APP_PUBLISHED in apps/web/src/branding.ts, does all of it, and the account window's "Mobile clients" page (web-joining-computer.patch); upstream's strings stay in the source, and fork/apply.ts adds the one new sentence to the translation catalogs.
+
+Kind: temporary. Drop it (or set the flag and point the links at our app) once this build's own mobile app is in TestFlight.
+
+Check: apps/web/src/components/cloud/ConnectOnboardingDialog.browser.test.tsx: the switch is described by the sentence. apps/web/src/components/settings/settingsSearch.mobileApp.test.ts: the flag is false; searching "App Store", "Google Play", "mobile app" or "iPhone" does not find the Mobile app row, while "Welcome page" still finds the row next to it. In the app, Settings > About has no Mobile app row, searching "App Store" finds nothing, the Welcome page has no Phone section, the Welcome page row has no description, and Sharing & access and the T3 Connect setup say under "Publish agent activity" that the relay stores the titles and that there is no phone app yet; the setup opens with that switch off, and with only that switch on it ends with "Agent activity enabled". (Upstream deleted the Welcome page phone test this patch used to extend, and stopped exporting the settings list the test read: upstream commit c4c0b716c2.)
+Fork-Patch: hide-mobile-store-links.patch
+
+diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
+index 2857c743ab4158d93a84fe9d6f689178bef531a5..8391518ef97abb7283e1ab5a8ba4d03050b98df2 100644
+--- a/apps/web/src/branding.ts
++++ b/apps/web/src/branding.ts
+@@ -35 +35,5 @@ export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
+ export const MOBILE_APP_URL = "https://t3.codes/mobile";
++// This build's own mobile app isn't in the stores yet, and the store apps above don't connect to
++// this build's T3 Connect. While false, the store links, their QR codes, the Welcome page's phone
++// setup and the account's "Mobile clients" stay hidden, and "Publish agent activity" says so.
++export const MOBILE_APP_PUBLISHED = false;
+diff --git a/apps/web/src/components/cloud/ConnectOnboardingDialog.browser.test.tsx b/apps/web/src/components/cloud/ConnectOnboardingDialog.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbae894990d6fc6e9a5e8c59975c890f12e0a37e
+--- /dev/null
++++ b/apps/web/src/components/cloud/ConnectOnboardingDialog.browser.test.tsx
+@@ -0,0 +1,28 @@
++import { expect, it } from "vite-plus/test";
++
++import { render } from "../../../test/render";
++import { PublishStep } from "./ConnectOnboardingDialog";
++
++const ignore = () => undefined;
++
++// Tab goes from switch to switch, past the sentence that says what is sent and stored.
++it("reads out what publishing agent activity sends with its switch", async () => {
++  await using screen = await render(
++    <PublishStep
++      exposeEnvironment
++      publishAgentActivity={false}
++      requireDeviceApproval={null}
++      requireDeviceApprovalLocked={false}
++      onRequireDeviceApprovalChange={ignore}
++      disabled={false}
++      operationError={null}
++      tunnelLimit={null}
++      onOpenAccountPage={null}
++      onExposeEnvironmentChange={ignore}
++      onPublishAgentActivityChange={ignore}
++    />,
++  );
++  await expect
++    .element(screen.getByRole("switch", { name: "Publish agent activity" }))
++    .toHaveAccessibleDescription(/^Sends project and thread titles, model names and agent status/);
++});
+diff --git a/apps/web/src/components/cloud/ConnectOnboardingDialog.tsx b/apps/web/src/components/cloud/ConnectOnboardingDialog.tsx
+index 5edbb3b79b782133964481413cb17a09b5ba5af8..805d6ccf552deed2c108edde101c923647525c9f 100644
+--- a/apps/web/src/components/cloud/ConnectOnboardingDialog.tsx
++++ b/apps/web/src/components/cloud/ConnectOnboardingDialog.tsx
+@@ -13,4 +13,5 @@ import * as Atom from "effect/reactivity/Atom";
+ import { msg, T, useGT, useMessages } from "gt-react";
+-import { useState } from "react";
++import { useId, useState } from "react";
+ 
++import { MOBILE_APP_PUBLISHED } from "~/branding";
+ import {
+@@ -120,3 +121,3 @@ function ConfiguredConnectOnboardingDialog() {
+   const [exposeEnvironment, setExposeEnvironment] = useState(true);
+-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
++  const [publishAgentActivity, setPublishAgentActivity] = useState(MOBILE_APP_PUBLISHED);
+   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
+@@ -163,3 +164,3 @@ function ConfiguredConnectOnboardingDialog() {
+       setExposeEnvironment(true);
+-      setPublishAgentActivity(true);
++      setPublishAgentActivity(MOBILE_APP_PUBLISHED);
+       setRequireDeviceApproval(false);
+@@ -231,6 +232,11 @@ function ConfiguredConnectOnboardingDialog() {
+       type: "success",
+-      title: gt`T3 Connect enabled`,
++      title:
++        exposeEnvironment || MOBILE_APP_PUBLISHED
++          ? gt`T3 Connect enabled`
++          : gt`Agent activity enabled`,
+       description: exposeEnvironment
+         ? gt`This environment is available to your other devices through T3 Connect.`
+-        : gt`This environment publishes agent activity to your mobile clients.`,
++        : MOBILE_APP_PUBLISHED
++          ? gt`This environment publishes agent activity to your mobile clients.`
++          : undefined,
+     });
+@@ -344,3 +350,3 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
+ 
+-function PublishStep({
++export function PublishStep({
+   exposeEnvironment,
+@@ -383,3 +389,7 @@ function PublishStep({
+           title={gt`Publish agent activity`}
+-          description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
++          description={
++            MOBILE_APP_PUBLISHED
++              ? gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`
++              : gt`Sends project and thread titles, model names and agent status to T3 Connect, which stores them for phone notifications. This build has no phone app yet, so you get none.`
++          }
+           checked={publishAgentActivity}
+@@ -434,2 +444,3 @@ function OnboardingToggleRow({
+ }) {
++  const descriptionId = useId();
+   return (
+@@ -438,3 +449,5 @@ function OnboardingToggleRow({
+         <p className="text-sm font-medium">{title}</p>
+-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
++        <p id={descriptionId} className="mt-1 text-xs text-muted-foreground">
++          {description}
++        </p>
+       </div>
+@@ -442,2 +455,3 @@ function OnboardingToggleRow({
+         aria-label={title}
++        aria-describedby={descriptionId}
+         checked={checked}
+diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
+index a92683c20948f7f926f7cfde951ac316a9b15c03..c90b2e453f3c5b89d559169c0d68f67f67e2b128 100644
+--- a/apps/web/src/components/onboarding/WelcomePage.tsx
++++ b/apps/web/src/components/onboarding/WelcomePage.tsx
+@@ -51,3 +51,3 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
+ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+-import { MOBILE_APP_URL } from "../../branding";
++import { MOBILE_APP_PUBLISHED, MOBILE_APP_URL } from "../../branding";
+ import { isElectron } from "../../env";
+@@ -359,3 +359,5 @@ export function WelcomePage({
+             ) : null}
+-            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
++            {projectsOpen && showPhone && MOBILE_APP_PUBLISHED ? (
++              <PhoneSection environmentId={environmentId} />
++            ) : null}
+             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+diff --git a/apps/web/src/components/settings/MobileAppSettingsRow.tsx b/apps/web/src/components/settings/MobileAppSettingsRow.tsx
+index e12908f0d77fe52346bc1a9d576aaa0229880bfb..21c02d102b944a29aeafd1995831c4a7e139b5c3 100644
+--- a/apps/web/src/components/settings/MobileAppSettingsRow.tsx
++++ b/apps/web/src/components/settings/MobileAppSettingsRow.tsx
+@@ -2,2 +2,3 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
+ 
++import { MOBILE_APP_PUBLISHED } from "~/branding";
+ import { AndroidIcon, AppleIcon } from "../Icons";
+@@ -28,2 +29,3 @@ export function MobileAppSettingsRow() {
+   const m = useMessages();
++  if (!MOBILE_APP_PUBLISHED) return null;
+   return (
+diff --git a/apps/web/src/components/settings/SavedEnvironmentRows.tsx b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+index 80d74d4a4da56f900d23de338e6cc486314d4638..bdb1ead9a3bedbb7f4160f918e2c10f91f1e940a 100644
+--- a/apps/web/src/components/settings/SavedEnvironmentRows.tsx
++++ b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+@@ -75,3 +75,3 @@ import { readEnvironmentScope } from "~/state/session";
+ import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+-import { APP_VERSION } from "~/branding";
++import { APP_VERSION, MOBILE_APP_PUBLISHED } from "~/branding";
+ import { useManagedPolicy } from "~/state/managedPolicy";
+@@ -827,3 +827,5 @@ function ConfiguredCloudLinkRow({
+         description: enabled
+-          ? gt`This environment publishes agent activity to your mobile clients.`
++          ? MOBILE_APP_PUBLISHED
++            ? gt`This environment publishes agent activity to your mobile clients.`
++            : undefined
+           : gt`This environment will stop publishing agent activity.`,
+@@ -920,5 +922,7 @@ function ConfiguredCloudLinkRow({
+           description={
+-            signedOut
+-              ? gt`Sign in to send activity to mobile notifications and Live Activities.`
+-              : gt`Send activity to mobile notifications and Live Activities without T3 Connect.`
++            !MOBILE_APP_PUBLISHED
++              ? gt`Sends project and thread titles, model names and agent status to T3 Connect, which stores them for phone notifications. This build has no phone app yet, so you get none.`
++              : signedOut
++                ? gt`Sign in to send activity to mobile notifications and Live Activities.`
++                : gt`Send activity to mobile notifications and Live Activities without T3 Connect.`
+           }
+@@ -930,3 +934,7 @@ function ConfiguredCloudLinkRow({
+               <CloudLinkSwitch
+-                ariaLabel={gt`Publish agent activity to mobile clients`}
++                ariaLabel={
++                  MOBILE_APP_PUBLISHED
++                    ? gt`Publish agent activity to mobile clients`
++                    : setting("publish-agent-activity").title
++                }
+                 checked={publishAgentActivity}
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index 7cb7dc2b2e2abb8acacf48bc73791315e9331c24..019a9538a402f74c0b4d0b2b505b5698de063b38 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -44,3 +44,8 @@ import * as Equal from "effect/Equal";
+ import * as Schema from "effect/Schema";
+-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
++import {
++  APP_VERSION,
++  HOSTED_APP_CHANNEL,
++  HOSTED_APP_CHANNEL_LABEL,
++  MOBILE_APP_PUBLISHED,
++} from "../../branding";
+ import { AboutVersionTitle } from "./AboutVersionTitle";
+@@ -2836,3 +2841,7 @@ export function AboutSettingsPanel() {
+             {...setting("welcome-page")}
+-            description={gt`See your agents, import projects, and set up your phone.`}
++            description={
++              MOBILE_APP_PUBLISHED
++                ? gt`See your agents, import projects, and set up your phone.`
++                : undefined
++            }
+             control={
+diff --git a/apps/web/src/components/settings/settingsSearch.mobileApp.test.ts b/apps/web/src/components/settings/settingsSearch.mobileApp.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd3cebdb808d18db32a8a6cd0c40bf6aad546a63
+--- /dev/null
++++ b/apps/web/src/components/settings/settingsSearch.mobileApp.test.ts
+@@ -0,0 +1,19 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { MOBILE_APP_PUBLISHED } from "~/branding";
++import { searchSettings } from "./settingsSearch";
++
++// The store links stay hidden until this build's own mobile app is published.
++describe("mobile app links in this build", () => {
++  it("is not published yet", () => {
++    expect(MOBILE_APP_PUBLISHED).toBe(false);
++  });
++
++  it("leaves the store row out of settings search and the command palette", () => {
++    for (const query of ["App Store", "Google Play", "mobile app", "iPhone"]) {
++      expect(searchSettings(query).map((item) => item.id)).not.toContain("mobile-app");
++    }
++    // The row next to it is still found, so the search itself works here.
++    expect(searchSettings("Welcome page").map((item) => item.id)).toContain("welcome-page");
++  });
++});
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index f9a7b93b8f3ffb188dae92ccc5ac7e459ec64062..de228cc705128afb27dffb3049199ebb34bba3ac 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -1,2 +1,2 @@
+-import { HOSTED_APP_CHANNEL } from "~/branding";
++import { HOSTED_APP_CHANNEL, MOBILE_APP_PUBLISHED } from "~/branding";
+ import { isElectron } from "~/env";
+@@ -1949,2 +1949,3 @@ export function settingsForThisPlatform(
+       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
++      (MOBILE_APP_PUBLISHED || item.id !== "mobile-app") &&
+       (!item.macOnly || isMacPlatform(platform)) &&

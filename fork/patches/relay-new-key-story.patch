@@ -1,0 +1,552 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:07:07 -0600
+Subject: [PATCH] relay: a story for the day the relay signs with a new key
+
+Intent: before the first user who is not us, know what happens when the relay's signing key is replaced because it leaked or its deploy state was lost, and keep knowing it on every upstream version. Three files of our own, no code changes. The relay story runs the relay with another key than the one a linked computer pinned: the browser is told the computer is offline and gets 502 on connect, the computer finds no key manifest to follow, a day of waiting changes nothing, and linking the computer again mends it; at the relay, tokens and link challenges signed with the old key are refused, with the same tokens under the present key as the control. The server test shows the computer's side with the real code: the new key is "cannot tell yet", the old key is still obeyed until the computer links again, and afterwards it is unknown. The key pair test shows how production takes a new pair although the pair is protected: a plan that deletes it is refused, deleting its state record makes the next deploy create one, and an empty store does the same.
+
+Kind: fork-only. Tests only; no relay or server code changes.
+
+Check: infra/relay/stories/NewMintKey.story.ts, infra/relay/src/auth/CloudMintKeyPair.newKey.test.ts, apps/server/src/cloud/CloudMintKeys.newKey.test.ts
+Fork-Patch: relay-new-key-story.patch
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+
+diff --git a/apps/server/src/cloud/CloudMintKeys.newKey.test.ts b/apps/server/src/cloud/CloudMintKeys.newKey.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6769b30e646606164f3b3e7801c42f4889576747
+--- /dev/null
++++ b/apps/server/src/cloud/CloudMintKeys.newKey.test.ts
+@@ -0,0 +1,137 @@
++import { describe, expect, it } from "@effect/vitest";
++// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
++import * as NodeCrypto from "node:crypto";
++import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
++import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
++import { RELAY_MINT_REQUEST_TYP, relayKeyId, signRelayJwt } from "@t3tools/shared/relayJwt";
++import * as Clock from "effect/Clock";
++import * as Digest from "effect/crypto/Digest";
++import * as SecureRandom from "effect/crypto/SecureRandom";
++import * as Signature from "effect/crypto/Signature";
++import * as Effect from "effect/Effect";
++import * as HttpClient from "effect/http/HttpClient";
++import * as HttpClientResponse from "effect/http/HttpClientResponse";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import * as TestClock from "effect/testing/TestClock";
++
++import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
++import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
++import * as CloudMintKeys from "./CloudMintKeys.ts";
++import {
++  CLOUD_MINT_KEY_MANIFEST,
++  CLOUD_MINT_PUBLIC_KEY,
++  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
++  RELAY_URL_SECRET,
++} from "./config.ts";
++
++const ISSUER = "https://relay.example";
++const AUDIENCE = "t3-env:env-1";
++const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String });
++
++const keyPair = () =>
++  NodeCrypto.generateKeyPairSync("ed25519", {
++    privateKeyEncoding: { format: "pem", type: "pkcs8" },
++    publicKeyEncoding: { format: "pem", type: "spki" },
++  });
++
++const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
++  Layer.provide(SecureRandom.layerWebCrypto),
++);
++
++// A computer's stored link, and a relay that has no key manifest to offer, as ours has none.
++const makeComputer = () => {
++  const stored = new Map<string, Uint8Array>();
++  const relay = { asked: 0 };
++  const secrets = ServerSecretStore.ServerSecretStore.of({
++    get: (name) => Effect.sync(() => Option.fromUndefinedOr(stored.get(name))),
++    set: (name, value) => Effect.sync(() => void stored.set(name, value)),
++    create: (name, value) => Effect.sync(() => void stored.set(name, value)),
++    getOrCreateRandom: () => Effect.die("unused"),
++    remove: (name) => Effect.sync(() => void stored.delete(name)),
++  });
++  const http = HttpClient.make((request) =>
++    Effect.sync(() => {
++      expect(request.method).toBe("GET");
++      expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
++      relay.asked += 1;
++      return HttpClientResponse.fromWeb(request, Response.json({ manifests: [] }));
++    }),
++  );
++  const layer = CloudMintKeys.layer.pipe(
++    Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
++    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
++    Layer.provide(
++      Layer.succeed(ServerEnvironment.ServerEnvironment, {
++        getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
++        getDescriptor: Effect.die("unused"),
++      }),
++    ),
++    Layer.provide(crypto),
++  );
++  // What a link writes: the relay's key of that moment, and no manifest followed from an older one.
++  const link = (publicKey: string) =>
++    Effect.all([
++      secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
++      secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
++      secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("env-credential")),
++      secrets.remove(CLOUD_MINT_KEY_MANIFEST),
++    ]);
++  return { relay, layer, link };
++};
++
++// How this computer judges a request to hand out a credential, signed as the relay signs: with
++// the id of its key in the token.
++const judges = (signer: { readonly privateKey: string; readonly publicKey: string }) =>
++  Effect.gen(function* () {
++    const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
++    const token = yield* signRelayJwt({
++      privateKey: signer.privateKey,
++      typ: RELAY_MINT_REQUEST_TYP,
++      kid: yield* relayKeyId(signer.publicKey),
++      payload: { iss: ISSUER, aud: AUDIENCE, sub: "user", iat: now, exp: now + 60 },
++    });
++    const keys = yield* CloudMintKeys.CloudMintKeys;
++    const verified = yield* keys.verify(Claims, {
++      token,
++      typ: RELAY_MINT_REQUEST_TYP,
++      issuer: ISSUER,
++      audience: AUDIENCE,
++    });
++    return verified._tag;
++  });
++
++describe("a computer whose relay took a new key without announcing it", () => {
++  it.effect(
++    "holds the new key's requests, still obeys the old key, until it is linked again",
++    () => {
++      const computer = makeComputer();
++      const oldKey = keyPair();
++      const newKey = keyPair();
++      return Effect.gen(function* () {
++        const keys = yield* CloudMintKeys.CloudMintKeys;
++        yield* computer.link(oldKey.publicKey);
++
++        // The relay now signs with a key this computer never heard of. It asks the relay, gets no
++        // manifest, and answers "cannot tell yet", which its HTTP layer sends as 500, not 401.
++        expect(yield* judges(newKey)).toBe("Unavailable");
++        expect(computer.relay.asked).toBe(1);
++
++        // Waiting mends nothing: a day later it asks again and still cannot tell.
++        yield* TestClock.adjust("25 hours");
++        expect(yield* judges(newKey)).toBe("Unavailable");
++        expect(computer.relay.asked).toBe(2);
++
++        // The old key still opens this computer: whoever holds it can ask for a credential.
++        expect(yield* judges(oldKey)).toBe("Verified");
++
++        // `connect link` pins the relay's present key. Now the new key is obeyed and the old one
++        // is a key this computer does not know.
++        yield* keys.replaceLink(computer.link(newKey.publicKey));
++        expect(yield* judges(newKey)).toBe("Verified");
++        expect(yield* judges(oldKey)).toBe("Unavailable");
++      }).pipe(Effect.provide(Layer.merge(computer.layer, crypto)));
++    },
++  );
++});
+diff --git a/infra/relay/src/auth/CloudMintKeyPair.newKey.test.ts b/infra/relay/src/auth/CloudMintKeyPair.newKey.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..df1b65bc80b25682c6b2ab38f24f40b619023b8a
+--- /dev/null
++++ b/infra/relay/src/auth/CloudMintKeyPair.newKey.test.ts
+@@ -0,0 +1,104 @@
++// oxlint-disable effecttsgo/any-unknown-in-error-context -- ScratchStack.deploy is typed with `any` in its error channel by Alchemy.
++import { KeyPairProvider } from "alchemy/KeyPair";
++import * as State from "alchemy/State";
++import * as Test from "@alchemy.run/test/Vitest";
++import * as Effect from "effect/Effect";
++import * as Redacted from "effect/Redacted";
++import { describe, expect } from "vite-plus/test";
++
++import { CloudMintKeyPair } from "./CloudMintKeyPair.ts";
++
++const prod = Test.make({
++  providers: KeyPairProvider(),
++  state: State.inMemoryState(),
++  stage: "prod",
++});
++const preview = Test.make({
++  providers: KeyPairProvider(),
++  state: State.inMemoryState(),
++  stage: "pr-1",
++});
++
++// The stack without the key pair: what a plan looks like that would delete it.
++const withoutTheKeyPair = Effect.succeed("no key pair declared");
++
++// The row of the key pair, as `alchemy state list <stack>/<stage> --recursive` prints it.
++const keyPairRows = (stack: Test.ScratchStack) =>
++  State.listState({ path: `${stack.name}/${stack.stage}`, recursive: true }).pipe(
++    Effect.map((paths) => paths.filter((path) => path.endsWith("/CloudMintKeyPair"))),
++    // A stage that holds nothing any more is no path at all.
++    Effect.catchTags({ InvalidStatePath: () => Effect.succeed<ReadonlyArray<string>>([]) }),
++    Effect.provide(stack.state),
++  );
++
++// What `alchemy state delete <path>` runs: the record goes, nothing else is touched.
++const stateDelete = (stack: Test.ScratchStack, path: string, recursive = false) =>
++  State.deleteState({ path, recursive }).pipe(Effect.provide(stack.state));
++
++// The engine's refusal, by its name or by its words.
++const REFUSED = /ProtectedResource|RemovalPolicy\.protect/u;
++
++describe("the relay's signing key in production: how it is replaced on purpose", () => {
++  prod.test.provider("a deploy keeps the pair, and no plan may delete it", (stack) =>
++    Effect.gen(function* () {
++      const first = yield* stack.deploy(CloudMintKeyPair);
++      const second = yield* stack.deploy(CloudMintKeyPair);
++      expect(second.publicKey).toBe(first.publicKey);
++      expect(Redacted.value(second.privateKey)).toBe(Redacted.value(first.privateKey));
++
++      const refused = yield* stack.deploy(withoutTheKeyPair).pipe(Effect.exit);
++      expect(refused._tag).toBe("Failure");
++      expect(String(refused)).toMatch(REFUSED);
++      expect(String(refused)).toContain("CloudMintKeyPair");
++
++      // The refusal applied nothing: the next deploy still has the same pair.
++      const third = yield* stack.deploy(CloudMintKeyPair);
++      expect(third.publicKey).toBe(first.publicKey);
++    }),
++  );
++
++  prod.test.provider(
++    "the key leaked: its record is deleted, and the next deploy makes a pair",
++    (stack) =>
++      Effect.gen(function* () {
++        const leaked = yield* stack.deploy(CloudMintKeyPair);
++        const rows = yield* keyPairRows(stack);
++        expect(rows).toEqual([`${stack.name}/prod/CloudMintKeyPair`]);
++
++        yield* stateDelete(stack, rows[0]!);
++        expect(yield* keyPairRows(stack)).toEqual([]);
++
++        // No refusal: the plan creates a pair, it neither replaces nor deletes one.
++        const fresh = yield* stack.deploy(CloudMintKeyPair);
++        expect(fresh.publicKey).not.toBe(leaked.publicKey);
++        expect(Redacted.value(fresh.privateKey)).not.toBe(Redacted.value(leaked.privateKey));
++
++        // The new pair is kept and protected like the old one was.
++        expect((yield* stack.deploy(CloudMintKeyPair)).publicKey).toBe(fresh.publicKey);
++        const refused = yield* stack.deploy(withoutTheKeyPair).pipe(Effect.exit);
++        expect(refused._tag).toBe("Failure");
++        expect(String(refused)).toMatch(REFUSED);
++      }),
++  );
++
++  prod.test.provider("the store was lost: the first deploy on an empty one makes a pair", (stack) =>
++    Effect.gen(function* () {
++      const before = yield* stack.deploy(CloudMintKeyPair);
++
++      // Every record of the stage goes, as when the store itself is gone. The pair has no copy
++      // anywhere else, so nothing can bring the old one back.
++      yield* stateDelete(stack, `${stack.name}/prod`, true);
++      const after = yield* stack.deploy(CloudMintKeyPair);
++      expect(after.publicKey).not.toBe(before.publicKey);
++    }),
++  );
++
++  preview.test.provider("outside production the pair is not protected", (stack) =>
++    Effect.gen(function* () {
++      yield* stack.deploy(CloudMintKeyPair);
++      // The control for the refusals above: the same plan goes through on another stage.
++      expect(yield* stack.deploy(withoutTheKeyPair)).toBe("no key pair declared");
++      expect(yield* keyPairRows(stack)).toEqual([]);
++    }),
++  );
++});
+diff --git a/infra/relay/stories/NewMintKey.story.ts b/infra/relay/stories/NewMintKey.story.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc339126977f071ae323be5ad668c52c330614f2
+--- /dev/null
++++ b/infra/relay/stories/NewMintKey.story.ts
+@@ -0,0 +1,280 @@
++import { describe, expect, it } from "@effect/vitest";
++import {
++  RELAY_CLOUD_MINT_KEYS_PATH,
++  RelayEnvironmentConnectScope,
++  RelayEnvironmentStatusScope,
++  RelayWebClientId,
++} from "@t3tools/contracts/relay";
++import { readRelayJwtKeyId, relayKeyId, signRelayJwt } from "@t3tools/shared/relayJwt";
++import * as Effect from "effect/Effect";
++import * as Redacted from "effect/Redacted";
++
++import * as RelayRuntime from "../src/runtime.ts";
++import * as Crypto from "../testkit/story/Crypto.ts";
++import * as Story from "../testkit/story/Story.ts";
++
++const START = "2026-12-25T12:00:00.000Z";
++
++interface RelayKey {
++  readonly privateKey: string;
++  readonly publicKey: string;
++}
++// The kit's maker of Ed25519 pairs; the computer id it also makes up is not used.
++const makeKey = (): RelayKey => {
++  const pair = Crypto.makeTestHost();
++  return { privateKey: pair.privateKeyPem, publicKey: pair.publicKeyPem };
++};
++// The key the relay signed with when the computers linked, and the one it signs with now.
++const OLD_KEY = makeKey();
++const NEW_KEY = makeKey();
++
++const keyIdOf = (publicKey: string) =>
++  relayKeyId(publicKey).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.orDie);
++// A token as the relay makes its own: signed with the key, and naming it.
++const signedBy = (key: RelayKey, typ: string, payload: Readonly<Record<string, unknown>>) =>
++  Effect.flatMap(keyIdOf(key.publicKey), (kid) =>
++    signRelayJwt({ privateKey: key.privateKey, typ, kid, payload }),
++  ).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.orDie);
++const proofOf = (bodyText: string) =>
++  (JSON.parse(bodyText || "{}") as { readonly proof?: string }).proof ?? "";
++const cannotCheckYet = (request: "health" | "mint") =>
++  new Response(
++    JSON.stringify({
++      _tag: "EnvironmentHttpInternalServerError",
++      message: `Cloud ${request} request cannot be checked yet; retry later.`,
++    }),
++    { status: 500, headers: { "content-type": "application/json" } },
++  );
++
++// The computer behind the tunnel, answering as apps/server does (its own test of these answers is
++// CloudMintKeys.newKey.test.ts): a token that names a key it did not pin makes it ask the relay
++// for key manifests, and with none to follow it answers 500, "cannot be checked yet".
++const makeComputer = (host: Story.HostRef) => {
++  const seen = { pinned: "", manifestAnswers: [] as Array<unknown> };
++  const install = (state: Story.StoryState) => {
++    const { hostname } = state.getLinkedHost(host);
++    // The kit's own computer answers for the key it trusts, which is the relay's present one.
++    state.ctx.http.registerHost(hostname, state.ensureHost(host));
++    const trusting = state.ctx.http.hostResponders.get(hostname)!;
++    state.ctx.http.hostResponders.set(hostname, (recorded, raw) =>
++      Effect.gen(function* () {
++        const named = yield* readRelayJwtKeyId(proofOf(recorded.bodyText)).pipe(Effect.orDie);
++        if (named === (yield* keyIdOf(seen.pinned))) {
++          // A link hands the key over without its last line break, so keys are compared by id.
++          return named === (yield* keyIdOf(state.ctx.config.cloudMintPublicKey))
++            ? yield* trusting(recorded, raw)
++            : yield* Effect.die(
++                "this story sends the computer no token of a key it pinned earlier",
++              );
++        }
++        seen.manifestAnswers.push((yield* state.ctx.fetch(RELAY_CLOUD_MINT_KEYS_PATH)).body);
++        return cannotCheckYet(
++          new URL(recorded.url).pathname.endsWith("/health") ? "health" : "mint",
++        );
++      }),
++    );
++  };
++  return {
++    seen,
++    pins: (what: string, key: (state: Story.StoryState) => string) =>
++      Story.do(`${host.id} pins ${what}`, (state) =>
++        Effect.sync(() => {
++          seen.pinned = key(state);
++          install(state);
++        }),
++      ),
++  };
++};
++
++// A request to the relay with an access token made outside it, signed as the relay signs its own.
++// It is what a browser holds from before the change, and what a thief of the key can make.
++const withTokenSignedBy = (
++  key: RelayKey,
++  user: Story.UserRef,
++  dpop: Story.DpopRef,
++  path: string,
++  body?: (state: Story.StoryState) => string,
++) =>
++  Story.do(`POST ${path} with a token signed outside the relay`, (state) =>
++    Effect.gen(function* () {
++      const session = state.ensureDpop(dpop);
++      const now = yield* state.nowSeconds;
++      const token = yield* signedBy(key, "t3-relay-dpop-access+jwt", {
++        iss: Crypto.TEST_RELAY_ISSUER,
++        aud: Crypto.TEST_RELAY_ISSUER,
++        sub: user.userId,
++        jti: `outside-${now}-${path}-${key === OLD_KEY ? "old" : "new"}`,
++        iat: now,
++        exp: now + 1_800,
++        client_id: RelayWebClientId,
++        scope: `${RelayEnvironmentConnectScope} ${RelayEnvironmentStatusScope}`,
++        cnf: { jkt: session.key.thumbprint },
++      });
++      const proof = session.key.signProof({
++        method: "POST",
++        url: `${Crypto.TEST_RELAY_ISSUER}${path}`,
++        iat: now,
++        accessToken: token,
++      });
++      const sent = body?.(state);
++      yield* state.http("POST", path, {
++        headers: {
++          authorization: `DPoP ${token}`,
++          dpop: proof,
++          ...(sent === undefined ? {} : { "content-type": "application/json" }),
++        },
++        ...(sent === undefined ? {} : { body: sent }),
++      });
++    }),
++  );
++
++// A link challenge made outside the relay, signed as the relay signs its own.
++const challengeSignedBy = (key: RelayKey, user: Story.UserRef) =>
++  Story.do("a link challenge signed outside the relay", (state) =>
++    Effect.gen(function* () {
++      const now = yield* state.nowSeconds;
++      state.lastChallenge = yield* signedBy(key, "t3-link-challenge+jwt", {
++        kind: "environment_link_challenge",
++        iss: Crypto.TEST_RELAY_ISSUER,
++        aud: Crypto.TEST_RELAY_ISSUER,
++        sub: user.userId,
++        jti: `outside-challenge-${now}-${key === OLD_KEY ? "old" : "new"}`,
++        iat: now,
++        exp: now + 300,
++        notificationsEnabled: true,
++        liveActivitiesEnabled: true,
++        managedTunnelsEnabled: true,
++      });
++    }),
++  );
++
++describe("Spec: the relay signs with a new key (every computer links again)", () => {
++  const story = Story.make({
++    name: "new-mint-key",
++    startTime: START,
++    config: {
++      cloudMintPrivateKey: Redacted.make(NEW_KEY.privateKey),
++      cloudMintPublicKey: NEW_KEY.publicKey,
++    },
++  });
++
++  it.effect(
++    "a computer that linked under the old key is cut off, waiting does not help, and linking again mends it",
++    () => {
++      const alice = Story.User.ref("user_new_key");
++      const box = Story.Host.ref("env-new-key-1", { label: "Linked Before" });
++      const browser = Story.Dpop.ref("new-key-browser");
++      const computer = makeComputer(box);
++
++      return story(
++        // The rows of a link do not hold the relay's key, so a link made here stands for one made
++        // before the change. What differs is the key the computer pinned then.
++        Story.User.link(alice, box),
++        computer.pins("the old key, as its link gave it", () => OLD_KEY.publicKey),
++
++        // The computer is still in the account, and the browser's sign-in still works.
++        Story.User.listEnvironments(alice),
++        Story.response("the computer is still listed", (res) => {
++          expect(res.status).toBe(200);
++          expect(JSON.stringify(res.body)).toContain(box.id);
++        }),
++
++        Story.User.checkStatus(alice, box, { dpop: browser }),
++        Story.response("the browser is told the computer is offline", (res) => {
++          expect(res.status).toBe(200);
++          expect(res.body).toMatchObject({
++            environmentId: box.id,
++            status: "offline",
++            endpointFailure: "invalid_response",
++            error: expect.stringContaining("cannot be checked yet"),
++          });
++        }),
++        Story.expect("the computer asked the relay for newer keys and got none", () => {
++          expect(computer.seen.manifestAnswers).toEqual([{ manifests: [] }]);
++        }),
++
++        Story.User.connect(alice, box, { dpop: browser }),
++        Story.status(502, {
++          code: "environment_endpoint_unavailable",
++          reason: "endpoint_request_failed",
++          endpointFailure: "invalid_response",
++        }),
++
++        // A day later nothing has changed by itself: there is no manifest to follow.
++        Story.advance("25 hours"),
++        Story.User.exchangeDpop(alice, { dpop: browser }),
++        Story.ok(),
++        Story.User.checkStatus(alice, box, { dpop: browser }),
++        Story.ok({ status: "offline", endpointFailure: "invalid_response" }),
++        Story.User.connect(alice, box, { dpop: browser }),
++        Story.status(502),
++
++        // `connect link` on the computer: the same computer, the same account, a new link.
++        Story.User.link(alice, box),
++        Story.response("the link hands the computer the relay's present key", (res) => {
++          expect((res.body as { readonly cloudMintPublicKey: string }).cloudMintPublicKey).toBe(
++            NEW_KEY.publicKey.trim(),
++          );
++        }),
++        computer.pins(
++          "the key its new link gave it",
++          (state) =>
++            (state.lastResponse!.body as { readonly cloudMintPublicKey: string })
++              .cloudMintPublicKey,
++        ),
++
++        Story.User.checkStatus(alice, box, { dpop: browser }),
++        Story.ok({ environmentId: box.id, status: "online" }),
++        Story.User.connect(alice, box, { dpop: browser }),
++        Story.response("the browser gets a credential for the computer again", (res, state) => {
++          expect(res.status).toBe(200);
++          expect(res.body).toMatchObject({
++            environmentId: box.id,
++            endpoint: state.getLinkedHost(box).endpoint,
++          });
++        }),
++      );
++    },
++  );
++
++  it.effect("at the relay the old key opens nothing any more", () => {
++    const alice = Story.User.ref("user_old_key");
++    const box = Story.Host.ref("env-old-key-1", { label: "Linked After" });
++    const second = Story.Host.ref("env-old-key-2", { label: "Second Computer" });
++    const third = Story.Host.ref("env-old-key-3", { label: "Third Computer" });
++    const browser = Story.Dpop.ref("old-key-browser");
++    const statusPath = `/v1/environments/${box.id}/status`;
++    const connectPath = `/v1/environments/${box.id}/connect`;
++    const connectBody = (state: Story.StoryState) =>
++      JSON.stringify({ clientProofKeyThumbprint: state.ensureDpop(browser).key.thumbprint });
++
++    return story(
++      Story.User.link(alice, box),
++
++      // The control: a token made outside the relay with its present key is taken, so the
++      // refusals below are about the key and not about how these tokens are made.
++      withTokenSignedBy(NEW_KEY, alice, browser, statusPath),
++      Story.ok({ environmentId: box.id, status: "online" }),
++      withTokenSignedBy(NEW_KEY, alice, browser, connectPath, connectBody),
++      Story.ok({ environmentId: box.id }),
++
++      // The same tokens with the old key: a browser's from before the change, or a thief's.
++      withTokenSignedBy(OLD_KEY, alice, browser, statusPath),
++      Story.status(401),
++      withTokenSignedBy(OLD_KEY, alice, browser, connectPath, connectBody),
++      Story.status(401),
++
++      // The browser needs nothing new from the user: its sign-in gets it a token of the new key.
++      Story.User.checkStatus(alice, box, { dpop: browser }),
++      Story.ok({ environmentId: box.id, status: "online" }),
++
++      // The other token the relay takes back is the challenge of a link. Same control, same end.
++      challengeSignedBy(NEW_KEY, alice),
++      Story.User.completeLink(alice, second),
++      Story.ok(),
++      challengeSignedBy(OLD_KEY, alice),
++      Story.User.completeLink(alice, third),
++      Story.status(400, { reason: "challenge_invalid" }),
++    );
++  });
++});

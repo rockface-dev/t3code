@@ -1,0 +1,11 @@
+// Cloudflare Workers static assets for the hosted web app. Deploy from the folder web-steps.sh
+// leaves (fork-out/: web/, wrangler.jsonc, VERSION):
+//   wrangler deploy --config wrangler.jsonc --domain app.<domain>
+{
+  "name": "t3fork-web",
+  "compatibility_date": "2026-11-08",
+  "assets": {
+    "directory": "./web",
+    "not_found_handling": "single-page-application",
+  },
+}

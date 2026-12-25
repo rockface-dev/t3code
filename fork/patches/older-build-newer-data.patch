@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:27:58 -0600
+Subject: [PATCH] server: an older version says why it refuses newer data, and
+ what helps
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Intent: someone who goes back to an older version meets "does not support database migration 179_…", which names no way out. Say that a newer version has probably upgraded the data, that the database was left as it is, and the two things that help. Only for a database that is ahead of this build; a history that diverged below its newest step keeps upstream's text.
+
+Kind: temporary. Drop it when upstream's own refusal says what to do.
+
+Check: apps/server/src/persistence/Migrations.newerData.test.ts: the refusal names the step and the copy. In a VM: a service on an older release refuses the data of a newer one with this text in its log.
+Fork-Patch: older-build-newer-data.patch
+
+diff --git a/apps/server/src/persistence/Migrations.newerData.test.ts b/apps/server/src/persistence/Migrations.newerData.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b4e20efdc5fafbae5553c5a62a385d09d4b8b38
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations.newerData.test.ts
+@@ -0,0 +1,22 @@
++import { assert, it } from "@effect/vitest";
++import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++import { BUILD_MIGRATION_HEAD, runMigrations } from "./Migrations.ts";
++
++it.effect("says what helps when a newer version has upgraded the data", () =>
++  Effect.gen(function* () {
++    const sql = yield* SqlClient.SqlClient;
++    const newer = BUILD_MIGRATION_HEAD + 1;
++    yield* runMigrations();
++    yield* sql`
++      INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${newer}, 'NewerV2Migration')
++    `;
++
++    const failure = yield* Effect.flip(runMigrations());
++    assert.equal(failure._tag, "MigrationError");
++    assert.include(failure.message, `${newer}_NewerV2Migration`);
++    assert.include(failure.message, "put back a copy of the data from before the update");
++  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
++);
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index d14f3b9c60fe9729ac6aeccf1064f138a21a312c..866363594845f9113479738f3316774549b1424a 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -612,2 +612,7 @@ export function checkMigrationHistory(
+   );
++  if (unknown && unknown.id > BUILD_MIGRATION_HEAD) {
++    return {
++      reason: `This database has a step that this version of T3 Code does not know (${unknown.id}_${unknown.name}; it knows them up to ${BUILD_MIGRATION_HEAD}), so a newer version has probably upgraded it. The database was left as it is. Use the version that upgraded it or a newer one, or put back a copy of the data from before the update ("Go back to the version before" in docs/user/updating.md).`,
++    };
++  }
+   if (unknown) {

@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:05:51 -0600
+Subject: [PATCH] web: the command to copy for a server is t3 update, not npm's
+ t3
+
+Intent: for a server that cannot update itself, upstream offers `npx t3@<version>` (or npm, pnpm, bun) to copy. None of our versions are on npm, so that command finds nothing, or upstream's program. manualServerUpdateCommand gives `t3 update <version>` for every server without a launcher of its own, and the button and its message speak of an update, not of a relaunch. Drop this patch only when our versions are on npm.
+
+Kind: fork-only
+
+Check: versionSkew.test.ts and ServerUpdateAction.browser.test.tsx.
+Fork-Patch: server-update-command.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/web/src/components/ServerUpdateAction.browser.test.tsx b/apps/web/src/components/ServerUpdateAction.browser.test.tsx
+index 30da6da515d7aafb38e33108ddfb983f5b0c4acd..6059c14857e2f2e0afac680261771d41ab506a13 100644
+--- a/apps/web/src/components/ServerUpdateAction.browser.test.tsx
++++ b/apps/web/src/components/ServerUpdateAction.browser.test.tsx
+@@ -168,2 +168,12 @@ describe("ServerUpdateAction", () => {
+   );
++
++  it("copies an update command for a server that cannot update itself", async () => {
++    using _state = setup();
++    await using screen = await renderAction({ selfUpdate: null, installation: { kind: "npx" } });
++    await click(screen, "Copy update command");
++    expect(testState.clipboard).toHaveBeenCalledExactlyOnceWith("t3 update 0.0.31");
++    expect(testState.toast).toHaveBeenCalledWith(
++      expect.objectContaining({ title: "Update command copied" }),
++    );
++  });
+ });
+diff --git a/apps/web/src/components/ServerUpdateAction.tsx b/apps/web/src/components/ServerUpdateAction.tsx
+index 37cb399335cb7320a1daf744f71c423dc25f41b0..6dd0871122471dccf0226fb0bff9c7939a95f3dc 100644
+--- a/apps/web/src/components/ServerUpdateAction.tsx
++++ b/apps/web/src/components/ServerUpdateAction.tsx
+@@ -339,4 +339,4 @@ export function ServerUpdateAction({
+   const update = useServerUpdate();
+-  const updatesInstall =
+-    installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
++  // Fork: every command shown here is a `t3 update` (manualServerUpdateCommand), never a relaunch.
++  const updatesInstall = selfUpdate === null;
+   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
+diff --git a/apps/web/src/versionSkew.test.ts b/apps/web/src/versionSkew.test.ts
+index 8fa35bd9cb9f5e86c9e038f3edc64a4be572b0f5..407a05564a995678c18df173098ee0a49f73fe55 100644
+--- a/apps/web/src/versionSkew.test.ts
++++ b/apps/web/src/versionSkew.test.ts
+@@ -11,8 +11,9 @@ describe("versionSkew", () => {
+   it("updates only the proven install and safely quotes its paths", () => {
+-    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
+-      "npm install --global --prefix '/opt/node' t3@0.0.45",
+-    );
+-    expect(
+-      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
+-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
++    for (const installation of [
++      undefined,
++      { kind: "npx" },
++      { kind: "npm-global", prefix: "/opt/node" },
++    ] as const) {
++      expect(manualServerUpdateCommand("0.0.45", installation)).toBe("t3 update 0.0.45");
++    }
+     expect(
+diff --git a/apps/web/src/versionSkew.ts b/apps/web/src/versionSkew.ts
+index 0e248c494d46286df8685ba71c17c6663c41bf11..fc4328c2026cb62b441d1c57a25eb4a11dfdf865 100644
+--- a/apps/web/src/versionSkew.ts
++++ b/apps/web/src/versionSkew.ts
+@@ -108,5 +108,2 @@ export function manualServerUpdateCommand(
+   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+-  if (installation?.kind === "npm-global") {
+-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
+-  }
+   if (installation?.kind === "t3-launcher") {
+@@ -115,5 +112,4 @@ export function manualServerUpdateCommand(
+   }
+-  const runner =
+-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+-  return `${runner} t3@${targetVersion}`;
++  // Fork: none of our versions are on npm, so no package runner or npm install can fetch one.
++  return `t3 update ${targetVersion}`;
+ }

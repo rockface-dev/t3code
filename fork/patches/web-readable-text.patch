@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:37:28 -0600
+Subject: [PATCH] web: error text and two quiet Welcome lines are dark enough
+ to read
+
+Intent: WCAG 2.2 AA asks for a contrast of 4.5. In the default light theme error text had 3.7 (red-500; red-600 has 4.7, also under the white text of a red button). On the Welcome page the line about projects and the notice about usage data were a translucent grey, 2.3 and 2.7 (dark theme 3.4 and 4.3); they get the page's ordinary quiet grey. Other themes bring their own colors.
+
+Kind: temporary. Drop a part once upstream's own colors reach 4.5 there.
+
+Check: apps/web/src/errorText.browser.test.tsx and "shows its quiet lines dark enough to read" in apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx (both measure what the browser paints)
+Fork-Patch: web-readable-text.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx b/apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx
+index 93abd1e81a748fef070ac7f428dc63bd3ff289eb..14e8fc5f35d95fa6fdb96253bcafc8ce37417491 100644
+--- a/apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx
++++ b/apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx
+@@ -19,2 +19,3 @@ import { expect, it, vi } from "vite-plus/test";
+ import "~/index.css";
++import { darkTheme, textContrast } from "../../../test/contrast";
+ import { act, render } from "../../../test/render";
+@@ -305,2 +306,15 @@ async function mountWelcome() {
+ 
++it("shows its quiet lines dark enough to read, in both default themes", async () => {
++  setup([agent("codex", "Codex", notInstalled)]);
++  await using screen = await mountWelcome();
++  const lines = [
++    screen.getByText("Projects · after your first agent is ready"),
++    screen.getByRole("link", { name: "privacy policy" }),
++  ].map((line) => line.element());
++  const contrasts = () => lines.map(textContrast);
++  expect(Math.min(...contrasts())).toBeGreaterThanOrEqual(4.5);
++  using _dark = darkTheme();
++  expect(Math.min(...contrasts())).toBeGreaterThanOrEqual(4.5);
++});
++
+ const claudeBrowser = (acceptsCallback: boolean): Partial<ProviderAuthState> => ({
+diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
+index c90b2e453f3c5b89d559169c0d68f67f67e2b128..c8e9835401447b394b51259d5c5c9c9322583805 100644
+--- a/apps/web/src/components/onboarding/WelcomePage.tsx
++++ b/apps/web/src/components/onboarding/WelcomePage.tsx
+@@ -366,3 +366,3 @@ export function WelcomePage({
+               ) : (
+-                <span className="text-sm text-muted-foreground/60">
++                <span className="text-sm text-muted-foreground">
+                   {gt`Projects · after your first agent is ready`}
+@@ -455,3 +455,3 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
+   return (
+-    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
++    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground">
+       {telemetryOff === undefined ? (
+diff --git a/apps/web/src/errorText.browser.test.tsx b/apps/web/src/errorText.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c56cdd009ed83fbb9ba32f8cd16de378b377d569
+--- /dev/null
++++ b/apps/web/src/errorText.browser.test.tsx
+@@ -0,0 +1,21 @@
++import { expect, it } from "vite-plus/test";
++
++import "~/index.css";
++import { darkTheme, textContrast } from "../test/contrast";
++import { render } from "../test/render";
++
++it.each(["light", "dark"])("error text can be read in the default %s theme", async (theme) => {
++  using _theme = theme === "dark" ? darkTheme() : undefined;
++  await using screen = await render(
++    <div className="bg-background">
++      <p className="text-destructive">on the page</p>
++      <div className="bg-card">
++        <p className="text-destructive">on a card</p>
++      </div>
++    </div>,
++  );
++  for (const text of ["on the page", "on a card"]) {
++    const line = screen.getByText(text, { exact: true }).element();
++    expect(textContrast(line), text).toBeGreaterThanOrEqual(4.5);
++  }
++});
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index 0d5a58d8eb2793b5a9a3ebec4d0e9e7e97d1e9c3..518c09fc623e6844310dda07a769397264445e68 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -1341,3 +1341,3 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   --accent-foreground: var(--color-zinc-900);
+-  --error: var(--color-red-500);
++  --error: var(--color-red-600);
+   --error-foreground: var(--color-red-700);
+diff --git a/apps/web/test/contrast.ts b/apps/web/test/contrast.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3389babb03806411d209cb91e439acdc9bf6811d
+--- /dev/null
++++ b/apps/web/test/contrast.ts
+@@ -0,0 +1,26 @@
++import { themeContrastRatio } from "@t3tools/shared/themeColors";
++
++/** An element's text against what is painted behind it, as WCAG 2.2 counts it (AA asks for 4.5). */
++export function textContrast(element: Element): number {
++  const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
++  // Painting lets the browser resolve every color form and lay translucent ones over the rest.
++  const paint = (color: string) => {
++    context.fillStyle = color;
++    context.fillRect(0, 0, 1, 1);
++    const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
++    return { r, g, b };
++  };
++  const backgrounds: string[] = [];
++  for (let node: Element | null = element; node; node = node.parentElement) {
++    backgrounds.unshift(getComputedStyle(node).backgroundColor);
++  }
++  let behind = paint("white");
++  for (const background of backgrounds) behind = paint(background);
++  return themeContrastRatio(paint(getComputedStyle(element).color), behind);
++}
++
++/** The default dark theme for one test: `using _dark = darkTheme()`. */
++export function darkTheme(): Disposable {
++  document.documentElement.classList.add("dark");
++  return { [Symbol.dispose]: () => document.documentElement.classList.remove("dark") };
++}

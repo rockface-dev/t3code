@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:37:28 -0600
+Subject: [PATCH] web: the page says which language it is in
+
+Intent: index.html says English and nothing changed it, so a screen reader read the ten translations with English pronunciation (WCAG 3.1.1). The language goes on the page once it is loaded, at startup and after a switch in Settings; a language that could not be loaded changes nothing.
+
+Kind: temporary. Drop it once upstream sets the language of the page.
+
+Check: apps/web/src/i18n/runtime.browser.test.ts (starts in a chosen language, then switches)
+Fork-Patch: web-page-language.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/web/src/i18n/runtime.browser.test.ts b/apps/web/src/i18n/runtime.browser.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b9b0bdaa160405f7451a33d9ed330d040a21b87
+--- /dev/null
++++ b/apps/web/src/i18n/runtime.browser.test.ts
+@@ -0,0 +1,25 @@
++import { getLocale } from "gt-react";
++import { expect, it } from "vite-plus/test";
++
++import { ensureClientSettingsHydrated, updateClientSettings } from "../hooks/useSettings";
++import { startI18n, whenLocaleReady } from "./runtime";
++
++const pageLanguage = () => document.documentElement.lang;
++
++it("tells the browser the language the app shows, at startup and after a switch in Settings", async () => {
++  // What a fresh visitor's page says before the app runs, from index.html.
++  document.documentElement.lang = "en";
++  await ensureClientSettingsHydrated();
++  await updateClientSettings({ language: "de" });
++
++  startI18n();
++  await whenLocaleReady();
++  expect([getLocale(), pageLanguage()]).toEqual(["de", "de"]);
++
++  // The Language row in Settings saves its choice this way.
++  for (const language of ["pt-BR", "ja", "en"]) {
++    await updateClientSettings({ language });
++    await whenLocaleReady();
++    expect([getLocale(), pageLanguage()]).toEqual([language, language]);
++  }
++});
+diff --git a/apps/web/src/i18n/runtime.ts b/apps/web/src/i18n/runtime.ts
+index 533c493d90349873ac6dd4ce46d5658444d450e8..758047e327961c869d4268b214f31d658f1b18f2 100644
+--- a/apps/web/src/i18n/runtime.ts
++++ b/apps/web/src/i18n/runtime.ts
+@@ -1,2 +1,2 @@
+-import { onLocaleChange, setLocale } from "gt-react";
++import { getLocale, onLocaleChange, setLocale } from "gt-react";
+ 
+@@ -25,2 +25,4 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
+   started = true;
++  // Screen readers choose their pronunciation by the page's language; index.html only says English.
++  document.documentElement.lang = getLocale();
+   applyFormatting(next);

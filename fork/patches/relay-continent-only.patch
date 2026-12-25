@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 07:10:54 -0600
+Subject: [PATCH] relay: request spans keep the continent, not the country or
+ data center
+
+Intent: every request span held the Cloudflare data center, country and continent beside the user's id, for 28 days. The dashboard reads the continent (monitoring.ts, "latency by user continent"); no chart, alert or view reads the other two, so the relay no longer records them.
+
+Kind: fork-only
+
+Check: infra/relay/stories/EdgeLocation.story.ts: with Cloudflare's location on every request, the server spans hold the continent and no span holds the data center, country or city.
+Fork-Patch: relay-continent-only.patch
+
+diff --git a/infra/relay/src/http/Api.ts b/infra/relay/src/http/Api.ts
+index 3df3d4d2d70e68a9c69cb8c5384055dc0591c715..ebfa2590c94ac4ec9b39b0c128e748d80dba4a77 100644
+--- a/infra/relay/src/http/Api.ts
++++ b/infra/relay/src/http/Api.ts
+@@ -227,5 +227,5 @@ const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
+ 
+-// Where the request entered Cloudflare's network. The Worker runs near its
+-// database, not at this edge, so these are the only way to split relay
+-// latency by where users are.
++// The continent where the request entered Cloudflare's network, for the
++// dashboard's latency by continent. Not the country or data center: nothing
++// reads them, and they stay beside a user's id for as long as the spans do.
+ const annotateRelayEdgeLocation = Effect.gen(function* () {
+@@ -234,8 +234,6 @@ const annotateRelayEdgeLocation = Effect.gen(function* () {
+   if (typeof cf !== "object" || cf === null) return;
+-  const attributes: Record<string, string> = {};
+-  for (const key of ["colo", "country", "continent"] as const) {
+-    const value: unknown = Reflect.get(cf, key);
+-    if (typeof value === "string" && value) attributes[`relay.edge.${key}`] = value;
++  const continent: unknown = Reflect.get(cf, "continent");
++  if (typeof continent === "string" && continent) {
++    yield* Effect.annotateCurrentSpan({ "relay.edge.continent": continent });
+   }
+-  yield* Effect.annotateCurrentSpan(attributes);
+ });
+diff --git a/infra/relay/stories/EdgeLocation.story.ts b/infra/relay/stories/EdgeLocation.story.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe3796acc2aaff4fcdd879ae33c705935e2b1053
+--- /dev/null
++++ b/infra/relay/stories/EdgeLocation.story.ts
+@@ -0,0 +1,41 @@
++import { describe, expect, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++
++import * as Story from "../testkit/story/Story.ts";
++
++// What Cloudflare tells a Worker about each request. The harness makes plain requests.
++const withCloudflareLocation = Effect.acquireRelease(
++  Effect.sync(() =>
++    Object.defineProperty(Request.prototype, "cf", {
++      configurable: true,
++      get: () => ({ colo: "JNB", country: "ZA", city: "Gqeberha", continent: "AF" }),
++    }),
++  ),
++  () => Effect.sync(() => Reflect.deleteProperty(Request.prototype, "cf")),
++);
++
++describe("Spec: what request spans say about where a user is", () => {
++  it.effect("the continent, and nothing closer", () =>
++    Effect.gen(function* () {
++      yield* withCloudflareLocation;
++      const story = Story.make({ name: "edge-location", recordSpans: true });
++      const owner = Story.User.ref("user_edge_location", { email: "owner@example.test" });
++      const box = Story.Host.ref("env-edge-location");
++
++      yield* story(
++        Story.User.link(owner, box),
++        Story.expect("the server spans hold the continent only", ({ ctx }) => {
++          const requests = ctx.spans.filter((span) => span.kind === "server");
++          expect(requests.length).toBeGreaterThan(0);
++          for (const span of requests) {
++            expect(span.attributes.get("relay.edge.continent")).toBe("AF");
++          }
++          for (const span of ctx.spans) {
++            const values = [...span.attributes.values()];
++            for (const closer of ["JNB", "ZA", "Gqeberha"]) expect(values).not.toContain(closer);
++          }
++        }),
++      );
++    }),
++  );
++});

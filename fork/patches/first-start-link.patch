@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:33:44 -0600
+Subject: [PATCH] server: the first start ends with its link, and says what to
+ do from another computer
+
+Intent: a first start printed over a hundred names of data changes, then "Authentication required", then a link that opens only on this computer. The names go to the trace file (the attribute `migrations` of the span runMigrations); the line above the link says that T3 Code is running, where the link opens, and that `t3 up` is for another computer. Where no browser opens, upstream put "browser auto-open unavailable" and a hint below the link; both are at debug level now, so the link is the last line there too.
+
+Kind: temporary. Drop it when upstream's first start does both.
+
+Check: apps/server/src/persistence/Migrations.log.test.ts (the log holds no list) and apps/server/src/serverLogger.test.ts (the link is the last line). By hand: `t3` with a new T3CODE_HOME, also on a computer without xdg-open.
+Fork-Patch: first-start-link.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/server/src/persistence/Migrations.log.test.ts b/apps/server/src/persistence/Migrations.log.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..37d6bbb2823198d8ff108a00286f81a55f3df6e1
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations.log.test.ts
+@@ -0,0 +1,43 @@
++import * as NodeUtil from "node:util";
++
++import { assert, it } from "@effect/vitest";
++import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
++import * as Console from "effect/Console";
++import * as Effect from "effect/Effect";
++import * as Logger from "effect/Logger";
++import * as Ref from "effect/Ref";
++import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
++import { DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t3tools/shared/databaseMigrationLog";
++
++import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
++import { migrationManifest, runMigrations } from "./Migrations.ts";
++
++it.effect.each([
++  { data: "a new home", from: 0 },
++  { data: "a database at exactly 54", from: 54 },
++])("does not list the migrations of $data in the log", ({ from }) =>
++  Effect.gen(function* () {
++    if (from > 0) yield* runMigrations({ toMigrationInclusive: from });
++    const current = yield* Ref.make<Progress | null>(null);
++    let output = "";
++    const logger = Logger.consolePretty({ mode: "tty", colors: false });
++    const ran = yield* runMigrations().pipe(
++      Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
++      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
++      Effect.provideService(Console.Console, {
++        ...globalThis.console,
++        log: (...args) => {
++          output += `${NodeUtil.format(...args)}\n`;
++        },
++      }),
++    );
++    assert.deepStrictEqual(
++      ran,
++      migrationManifest.filter(([id]) => id > from),
++    );
++    // A new home has nothing to upgrade, so only the other one shows its progress.
++    assert.strictEqual(output.includes(DATABASE_MIGRATION_PROGRESS_MESSAGE), from > 0);
++    assert.include(output, "Migrations ran successfully");
++    assert.notInclude(output, "migrations: [");
++  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
++);
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index dd154490d270b43bc0aa633bd2885af05dc3f7fe..b439fbfe877294a81bf451825d5714583e679a3a 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -750,3 +750,6 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
+     ? Effect.logDebug("Database schema is current")
+-    : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
++    : // Fork: a new home runs over a hundred, whose names buried the link printed after them.
++      Effect.annotateCurrentSpan({ migrations }).pipe(
++        Effect.andThen(Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE)),
++      );
+ 
+diff --git a/apps/server/src/serverLogger.test.ts b/apps/server/src/serverLogger.test.ts
+index 375652b11519082207b9c461bc287842ba1f55bc..9dee4c67d24c9c97180368481e4f4ec2151f91c6 100644
+--- a/apps/server/src/serverLogger.test.ts
++++ b/apps/server/src/serverLogger.test.ts
+@@ -154,6 +154,7 @@ describe("ServerLoggerLive", () => {
+         const body = bodies.join("\n");
+-        assert.include(body, "Authentication required");
++        assert.include(body, "To use it from another computer");
+         assert.notInclude(body, pairingToken);
+         const printed = yield* printedLines;
+-        assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${pairingUrl}`));
++        // Fork: also where no browser opens, the link is the last thing printed.
++        assert.strictEqual(printed.at(-1)?.trim(), `pairingUrl: ${pairingUrl}`);
+       }).pipe(Effect.provide(TestConsole.layer)),
+@@ -227,3 +228,3 @@ describe("ServerLoggerLive", () => {
+         );
+-        const { spans } = yield* logInSpanThrough({}, failingLaunch);
++        const { spans } = yield* logInSpanThrough({ logLevel: "Debug" }, failingLaunch);
+ 
+diff --git a/apps/server/src/serverRuntimeStartup.ts b/apps/server/src/serverRuntimeStartup.ts
+index 1b0a116bc05af64cbdd81d090ec81b2c8d5613bf..61cdbbe42ae393bf0c9ab9d9f2c247143dfac878 100644
+--- a/apps/server/src/serverRuntimeStartup.ts
++++ b/apps/server/src/serverRuntimeStartup.ts
+@@ -429,8 +429,9 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
+ export const announceStartupPairingUrl = (pairingUrl: string) =>
+-  Effect.logInfo("Authentication required. Open T3 Code using the pairing URL.").pipe(
+-    Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)),
+-  );
++  Effect.logInfo(
++    "T3 Code is running. Open the link below in a browser on this computer. To use it from another computer, stop it with Ctrl+C and run `t3 up`.",
++  ).pipe(Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)));
+ 
+ // Pairing tokens belong only in announceStartupPairingUrl's stdout output.
+-export const logBrowserAutoOpenUnavailable = Effect.logInfo("browser auto-open unavailable", {
++// Fork: debug, so the link stays the last line printed where no browser opens (a bare server).
++export const logBrowserAutoOpenUnavailable = Effect.logDebug("browser auto-open unavailable", {
+   hint: "Open the pairing URL above in your browser.",

@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:15:45 -0600
+Subject: [PATCH] server: T3 Connect opens the local network only when asked
+
+Intent: with T3 Connect on, upstream (since 5c265eea17e, their #62720) also answers on the computer's LAN and Tailscale addresses, in plain HTTP and without a question. On a network shared with strangers a neighbour can read what the owner's devices and the computer exchange there, and can answer in the computer's place. The desktop app takes T3CODE_HOST, the only switch, out of its server's environment. Here the network opens only when asked: `--lan` or T3CODE_LAN=true, or "Network access" in the desktop app, which gives the server a host of its own. Otherwise the server answers on this computer only, its configuration lists no address of the local network, and other devices come through T3 Connect. A service set up before T3CODE_LAN existed keeps answering on the network with or without T3 Connect, as upstream decided for them; `t3 status` says so.
+
+In a service or `t3 serve`, `--lan` listens on all private addresses by itself, so this one condition matters only for the desktop app's server.
+
+Kind: fork-only
+
+Check: apps/server/src/cli/config.connectLan.test.ts, a file of our own, and three expectations in upstream's config.test.ts. By hand, with T3 Connect on: `ss -ltn` shows the port on 127.0.0.1 only. The sentence under "Network access" in Settings changes here; its translations and the other texts people read are `applyLocalNetworkTexts` in fork/apply.ts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Fork-Patch: connect-lan-when-asked.patch
+
+diff --git a/apps/server/src/cli/config.connectLan.test.ts b/apps/server/src/cli/config.connectLan.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a581b35567ba7b2651c8ca343f3c60039cdf05a7
+--- /dev/null
++++ b/apps/server/src/cli/config.connectLan.test.ts
+@@ -0,0 +1,48 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { expect, it } from "@effect/vitest";
++import * as NetService from "@t3tools/shared/Net";
++import * as ConfigProvider from "effect/ConfigProvider";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++
++import { resolveServerConfig } from "./config.ts";
++
++// `loopbackByDefault` is what opens the local network while T3 Connect is on.
++it.layer(NodeServices.layer)("the desktop app's server", (it) => {
++  it.effect.each([
++    { env: {}, opens: undefined },
++    { env: { T3CODE_LAN: "false" }, opens: undefined },
++    { env: { T3CODE_LAN: "true" }, opens: true },
++  ])("lets T3 Connect open the local network only when asked: $env", ({ env, opens }) =>
++    Effect.gen(function* () {
++      const fs = yield* FileSystem.FileSystem;
++      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-lan-" });
++      const config = yield* resolveServerConfig(
++        {
++          mode: Option.some("desktop"),
++          port: Option.some(4888),
++          host: Option.none(),
++          baseDir: Option.some(baseDir),
++          cwd: Option.none(),
++          devUrl: Option.none(),
++          noBrowser: Option.none(),
++          bootstrapFd: Option.none(),
++          autoBootstrapProjectFromCwd: Option.none(),
++          logWebSocketEvents: Option.none(),
++          tailscaleServeEnabled: Option.none(),
++          tailscaleServePort: Option.none(),
++          lan: Option.none(),
++        },
++        Option.none(),
++      ).pipe(
++        Effect.provide(
++          Layer.mergeAll(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), NetService.layer),
++        ),
++      );
++      expect(config.host).toBe("127.0.0.1");
++      expect(config.loopbackByDefault).toBe(opens);
++    }),
++  );
++});
+diff --git a/apps/server/src/cli/config.test.ts b/apps/server/src/cli/config.test.ts
+index 0642c03f1bc29ae2af1c3e5500dabb30e661f675..70f61a1d542aab57e90fb8e69349109405c79d03 100644
+--- a/apps/server/src/cli/config.test.ts
++++ b/apps/server/src/cli/config.test.ts
+@@ -443,5 +443,4 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
+         ...derivedPaths,
+         host: undefined,
+-        loopbackByDefault: true,
+         staticDir: resolved.staticDir,
+         devUrl: undefined,
+@@ -727,5 +726,5 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
+         host: undefined,
+         privateNetworkOnly: undefined,
+-        loopbackByDefault: true,
++        loopbackByDefault: undefined,
+       });
+       expect(yield* resolveHost({ connected: false, env: { T3CODE_LAN: "true" } })).toEqual({
+@@ -739,5 +738,5 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
+         host: undefined,
+         privateNetworkOnly: undefined,
+-        loopbackByDefault: true,
++        loopbackByDefault: undefined,
+       });
+     }),
+diff --git a/apps/server/src/cli/config.ts b/apps/server/src/cli/config.ts
+index 852da0c6ca5a4c57eafd54c050188b2347728b41..f2a2585f3dfe3b790de7e8413250f482e0b5d8df 100644
+--- a/apps/server/src/cli/config.ts
++++ b/apps/server/src/cli/config.ts
+@@ -488,5 +488,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
+     host,
+     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
+-    ...(loopbackByDefault ? { loopbackByDefault } : {}),
++    // The local network opens only when asked: T3 Connect alone does not open it.
++    ...(loopbackByDefault && Option.contains(lan, true) ? { loopbackByDefault } : {}),
+     staticDir,
+     devUrl,
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 7cddac78fa3167b33b90651413dce2cd7c7bf076..df3911c5ee008ca3dc912b24d0ce24d1e176c822 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -1049,5 +1049,5 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+           />
+         ) : desktopServerExposureState ? (
+-          gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
++          gt`Only this machine can connect directly. Your own devices connect through T3 Connect when it is on.`
+         ) : (
+           gt`Loading…`

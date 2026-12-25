@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:33:44 -0600
+Subject: [PATCH] server: at a terminal an expected error is its sentence,
+ without the program's trace
+
+Intent: `t3 pair` without a server, or an update that finds no release, printed a good sentence inside a program trace. A person at a terminal now reads the sentence, and one line for each reason behind it. A defect keeps its trace, also an exception nobody typed inside a typed error (what ThemePublishError may wrap), and so does everything written to a log, a pipe or a file (`t3 ... 2> trace.txt`).
+
+Kind: temporary. Drop it when upstream prints an expected error without a trace.
+
+Check: apps/server/src/cli/expectedError.test.ts, "tells a person the sentence". By hand: `t3 pair` with no server, at a terminal and with `2> file`.
+Fork-Patch: expected-errors-no-trace.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/server/src/binCli.ts b/apps/server/src/binCli.ts
+index abf6d3d7520fab13282461f067090c97408a2822..4ea194feb4676841449e71b0e1637249f81aa1d6 100644
+--- a/apps/server/src/binCli.ts
++++ b/apps/server/src/binCli.ts
+@@ -6,2 +6,3 @@ import * as NetService from "@t3tools/shared/Net";
+ import * as Cause from "effect/Cause";
++import * as Console from "effect/Console";
+ import * as Effect from "effect/Effect";
+@@ -31,2 +32,3 @@ import type { projectCommand } from "./cli/project.ts";
+ import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
++import { expectedErrorText } from "./cli/expectedError.ts";
+ import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
+@@ -463,7 +465,12 @@ export function runCli() {
+     // runMain reports a fatal error with console.log, which corrupts `--json` output on stdout.
+-    Effect.tapCause((cause) =>
+-      Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
+-        ? Effect.void
+-        : Effect.logError(cause).pipe(Effect.provideService(References.LogToStderr, true)),
+-    ),
++    Effect.tapCause((cause) => {
++      if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) {
++        return Effect.void;
++      }
++      // Fork: a person gets the sentence; a log, a pipe or a file still gets the trace.
++      const text = process.stderr.isTTY ? expectedErrorText(cause) : undefined;
++      return text === undefined
++        ? Effect.logError(cause).pipe(Effect.provideService(References.LogToStderr, true))
++        : Console.error(text);
++    }),
+     NodeRuntime.runMain({
+diff --git a/apps/server/src/cli/expectedError.test.ts b/apps/server/src/cli/expectedError.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a4ae8ff79f8b3c61ae6b0aa925cf0d467df3d16
+--- /dev/null
++++ b/apps/server/src/cli/expectedError.test.ts
+@@ -0,0 +1,34 @@
++import { assert, it } from "@effect/vitest";
++import * as Cause from "effect/Cause";
++
++import { expectedErrorText } from "./expectedError.ts";
++import { ThemePublishError } from "./theme.ts";
++import { CliUpdateError } from "./update.ts";
++
++it("tells a person the sentence of an expected failure, and leaves a fault its trace", () => {
++  const offline = new CliUpdateError({
++    reason: "Could not list t3 releases.",
++    cause: new TypeError("fetch failed", {
++      cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }),
++    }),
++  });
++  assert.equal(
++    expectedErrorText(Cause.fail(offline)),
++    "Could not list t3 releases.\n  Reason: fetch failed\n  Reason: getaddrinfo ENOTFOUND",
++  );
++  assert.isUndefined(expectedErrorText(Cause.die(offline)));
++  assert.isUndefined(expectedErrorText(Cause.fail(new Error())));
++  assert.isUndefined(expectedErrorText(Cause.fail("not an error")));
++  // A typed error around an exception nobody foresaw is still a fault: the trace is its only record.
++  for (const cause of [
++    new TypeError("x is not a function"),
++    Object.assign(new TypeError("path must be a string"), { code: "ERR_INVALID_ARG_TYPE" }),
++    "thrown text",
++  ]) {
++    const fault = new ThemePublishError({ themesDir: "/themes", cause });
++    assert.isUndefined(expectedErrorText(Cause.fail(fault)));
++  }
++  const denied = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
++  const refused = new ThemePublishError({ themesDir: "/themes", cause: denied });
++  assert.include(expectedErrorText(Cause.fail(refused)), "Reason: EACCES: permission denied");
++});
+diff --git a/apps/server/src/cli/expectedError.ts b/apps/server/src/cli/expectedError.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8176bc97d5e1502085dca585e9d0d8e9229bbaff
+--- /dev/null
++++ b/apps/server/src/cli/expectedError.ts
+@@ -0,0 +1,31 @@
++import * as Cause from "effect/Cause";
++
++/**
++ * What a person at a terminal reads when a command ends on a failure it foresaw: its sentence, and
++ * the reasons behind it, without the program's trace. Undefined for a fault in the program itself,
++ * also one that a typed error wraps: when the innermost reason is an exception that is neither
++ * typed nor the system's answer (no such host, no permission), only the trace says where it began.
++ */
++export function expectedErrorText(cause: Cause.Cause<unknown>): string | undefined {
++  const [reason, ...others] = cause.reasons;
++  if (reason === undefined || others.length > 0 || !Cause.isFailReason(reason)) return undefined;
++  let text = "";
++  let foreseen = false;
++  let error = reason.error;
++  for (let depth = 0; depth < 8 && error instanceof Error; depth += 1) {
++    // An error often repeats the message of the one it wraps.
++    if (!text.includes(error.message)) {
++      text += text === "" ? error.message : `\n  Reason: ${error.message}`;
++    } else if (text === "") {
++      return undefined;
++    }
++    foreseen = "_tag" in error || isSystemError(error);
++    error = error.cause;
++  }
++  return foreseen && error === undefined ? text : undefined;
++}
++
++/** ENOTFOUND, EACCES and the like. ERR_... is Node's name for a mistake in how it was called. */
++function isSystemError(error: Error): boolean {
++  return "code" in error && typeof error.code === "string" && !error.code.startsWith("ERR_");
++}

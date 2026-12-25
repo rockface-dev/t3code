@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:45:11 -0600
+Subject: [PATCH] web: Apple's 3D device models are not in this build
+
+Intent: upstream's five 3D models of iPhones and an iPad are Apple's files, converted, and upstream's own note beside them (models/sources.json) says that no licence to pass them on has been established. They leave the tree; fork/apply.ts takes them out of deviceModels.ts, so a simulated device opens flat and its 3D view draws upstream's plain body, as for every device without a model. A model that upstream adds later is left out of the builds by that edit, and stays in the tree until this patch names it. Drop this patch when upstream has a licence for the files or has replaced them.
+
+Kind: fork-only
+
+Check: deviceModels.test.ts passes, and a web build ends without a .glb file (fork/no-device-models.ts stops it otherwise).
+
+Fork-Patch: no-apple-device-models.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/web/src/components/device/deviceModels.test.ts b/apps/web/src/components/device/deviceModels.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..80a86b8bcc2ac809e91ff1219820bd04638e7613
+--- /dev/null
++++ b/apps/web/src/components/device/deviceModels.test.ts
+@@ -0,0 +1,13 @@
++import { resolveDeviceModelId } from "@t3tools/client-runtime/device/model";
++import { expect, it } from "vite-plus/test";
++
++import { deviceKeyboard, deviceModel } from "./deviceModels";
++
++it.each(["iPhone 18 Pro", "iPhone 18 Pro Max", "iPhone Duo", "iPad Pro 13-inch (M5)"])(
++  "has no 3D model or keyboard for %s, so it opens flat",
++  (name) => {
++    expect(resolveDeviceModelId("ios", name)).not.toBeNull();
++    expect(deviceModel("ios", name)).toBeNull();
++    expect(deviceKeyboard("ios", name)).toBeNull();
++  },
++);
+diff --git a/apps/web/src/components/device/models/ipad-pro-13-m5-magic-keyboard.glb b/apps/web/src/components/device/models/ipad-pro-13-m5-magic-keyboard.glb
+deleted file mode 100644
+index fd46333b4270a4ba5c486119c8b9aa9c794446af..0000000000000000000000000000000000000000
+Binary files a/apps/web/src/components/device/models/ipad-pro-13-m5-magic-keyboard.glb and /dev/null differ
+diff --git a/apps/web/src/components/device/models/ipad-pro-13-m5.glb b/apps/web/src/components/device/models/ipad-pro-13-m5.glb
+deleted file mode 100644
+index 0611ac749607137ab574fc0c93872c9dffa3bacc..0000000000000000000000000000000000000000
+Binary files a/apps/web/src/components/device/models/ipad-pro-13-m5.glb and /dev/null differ
+diff --git a/apps/web/src/components/device/models/iphone-18-pro-max.glb b/apps/web/src/components/device/models/iphone-18-pro-max.glb
+deleted file mode 100644
+index 52438e10f8d6e228c6b3816d636da09fb99a4b9a..0000000000000000000000000000000000000000
+Binary files a/apps/web/src/components/device/models/iphone-18-pro-max.glb and /dev/null differ
+diff --git a/apps/web/src/components/device/models/iphone-18-pro.glb b/apps/web/src/components/device/models/iphone-18-pro.glb
+deleted file mode 100644
+index 2dae3e9beaa6598ecc271fb128f0cdb671d471ba..0000000000000000000000000000000000000000
+Binary files a/apps/web/src/components/device/models/iphone-18-pro.glb and /dev/null differ
+diff --git a/apps/web/src/components/device/models/iphone-duo.glb b/apps/web/src/components/device/models/iphone-duo.glb
+deleted file mode 100644
+index 0269a1dc40e0372bab37075937382bbc9e8c987f..0000000000000000000000000000000000000000
+Binary files a/apps/web/src/components/device/models/iphone-duo.glb and /dev/null differ

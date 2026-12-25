@@ -1,0 +1,304 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shadeydev <233503709+shadeydev@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:27:28 -0600
+Subject: [PATCH] Say that no download of ours holds Cursor's SDK, and offer
+ what takes its place
+
+Intent: the SDK's licence (all rights reserved, Cursor's terms) lets nobody pass it on, so our builds leave it out (fork/left-out.ts, applyLeftOut in fork/apply.ts). Here is only what the program must know then: the provider that needs the SDK is not offered, one that somebody has set up says why it does not run, it is not chosen to write titles, and Cursor and Grok Build are found in the ACP Registry. Upstream's code of the provider stays as it is.
+
+Kind: fork-only
+
+Check: leftOutDrivers.test.ts, leftOutProvider.test.ts, fork-left-out.test.ts and fork-notices.test.ts.
+Fork-Patch: no-cursor-sdk.patch
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/apps/server/src/policy/managedProviders.ts b/apps/server/src/policy/managedProviders.ts
+index 2888eb77183301e3d35f3b6ccbb3cceb78c5f597..a35cc3df656dcb4eaa81aa78a32fc9bc7559e809 100644
+--- a/apps/server/src/policy/managedProviders.ts
++++ b/apps/server/src/policy/managedProviders.ts
+@@ -31,2 +31,4 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+ 
++import { leftOutDriverReason } from "../provider/leftOutDrivers.ts";
++
+ interface KnownDriver {
+@@ -136,3 +138,3 @@ export interface ManagedProviders {
+ export const unmanagedProviders: ManagedProviders = {
+-  isDriverAllowed: () => true,
++  isDriverAllowed: (driver) => leftOutDriverReason(driver) === undefined,
+   applyLimits: (settings) => settings,
+@@ -144,3 +146,3 @@ const labelFor = (driver: ProviderDriverKind) => KNOWN_DRIVERS.get(driver)?.labe
+ 
+-/** Why the policy clients were told about keeps `driver` from running, or undefined when it may run. */
++/** Why the policy clients were told about, or this build, keeps `driver` from running, if one does. */
+ export const disallowedDriverReason = (
+@@ -151,3 +153,3 @@ export const disallowedDriverReason = (
+   return allowed === undefined || allowed.includes(driver)
+-    ? undefined
++    ? leftOutDriverReason(driver)
+     : disallowedProviderMessage(summary?.organization, labelFor(driver));
+diff --git a/apps/server/src/provider/leftOutDrivers.test.ts b/apps/server/src/provider/leftOutDrivers.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..56c2b944f51bbef9268c97f887f6a74ce16324a4
+--- /dev/null
++++ b/apps/server/src/provider/leftOutDrivers.test.ts
+@@ -0,0 +1,50 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { describe, expect, it } from "@effect/vitest";
++import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++
++import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
++import * as ServerConfig from "../config.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
++import { disallowedDriverReason } from "../policy/managedProviders.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
++
++const cursor = ProviderDriverKind.make("cursor");
++const instanceId = ProviderInstanceId.make("cursor");
++
++const layerSettings = ServerSettings.layer.pipe(
++  Layer.provide(ServerSecretStore.layer),
++  Layer.provide(ManagedPolicy.layerTest()),
++  Layer.provide(SqlitePersistence.layerMemory),
++  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-left-out-drivers-" })),
++  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
++);
++
++describe("the driver that needs Cursor's SDK", () => {
++  // The registry lists an instance with such a reason as unavailable, and starts nothing for it.
++  it("is the only one this build keeps from running, and says why", () => {
++    const reasons = BUILT_IN_DRIVERS.flatMap(({ driverKind }) => {
++      const reason = disallowedDriverReason(undefined, driverKind);
++      return reason === undefined ? [] : [[driverKind, reason]];
++    });
++    expect(reasons).toEqual([
++      [cursor, expect.stringMatching(/^This build does not include Grok Build: .* ACP Registry/)],
++    ]);
++  });
++
++  it.effect("stays in the settings, and writes no titles any more", () =>
++    Effect.gen(function* () {
++      const service = yield* ServerSettings.ServerSettingsService;
++      const saved = yield* service.updateSettings({
++        providerInstances: { [instanceId]: { driver: cursor, enabled: true } },
++        textGenerationModelSelection: { instanceId, model: "auto" },
++      });
++      expect(saved.providerInstances[instanceId]?.driver).toBe(cursor);
++      expect(saved.textGenerationModelSelection.instanceId).toBe("codex");
++    }).pipe(Effect.provide(layerSettings)),
++  );
++});
+diff --git a/apps/server/src/provider/leftOutDrivers.ts b/apps/server/src/provider/leftOutDrivers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf99953aa95912dee276d61487ae22cb33505631
+--- /dev/null
++++ b/apps/server/src/provider/leftOutDrivers.ts
+@@ -0,0 +1,17 @@
++import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
++
++/**
++ * Drivers this build knows but cannot run: they need software whose licence does not let us pass it
++ * on, so no download holds it (fork/left-out.ts). The text is what Settings shows for one that
++ * somebody has set up, and why its threads do not go on.
++ */
++const LEFT_OUT_DRIVERS: ReadonlyMap<ProviderDriverKind, string> = new Map([
++  [
++    ProviderDriverKind.make("cursor"),
++    "This build does not include Grok Build: the license of the Cursor SDK does not let us ship it. You can add Grok Build or Cursor from the ACP Registry instead (Add provider, then ACP Registry).",
++  ],
++]);
++
++/** Why this build cannot run `driver`, or undefined when it can. */
++export const leftOutDriverReason = (driver: ProviderDriverKind): string | undefined =>
++  LEFT_OUT_DRIVERS.get(driver);
+diff --git a/packages/client-runtime/src/leftOutProvider.test.ts b/packages/client-runtime/src/leftOutProvider.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..44c3a52c97cc2fde305e09f6cffe03a238f4d26a
+--- /dev/null
++++ b/packages/client-runtime/src/leftOutProvider.test.ts
+@@ -0,0 +1,11 @@
++import { expect, it } from "vite-plus/test";
++
++import { isFirstClassAcpAgent } from "./acpAgents.ts";
++import { NEW_PROVIDER_DEFINITIONS } from "./newProvider.ts";
++
++// What takes the place of Cursor's SDK: the same agents from the ACP Registry.
++it("offers Cursor and Grok Build from the ACP Registry, not as a provider of our own", () => {
++  expect(NEW_PROVIDER_DEFINITIONS.map(({ driverKind }) => driverKind)).not.toContain("cursor");
++  expect(["cursor", "grok-build"].some((id) => isFirstClassAcpAgent({ id }))).toBe(false);
++  expect(isFirstClassAcpAgent({ id: "claude-acp" })).toBe(true);
++});
+diff --git a/packages/client-runtime/src/newProvider.ts b/packages/client-runtime/src/newProvider.ts
+index c3c37466f5961d94b8f9fa1ba8644e7b1e17718b..6a4e8ee5e8d1b43cc3fafb78c3a76bfb153951ac 100644
+--- a/packages/client-runtime/src/newProvider.ts
++++ b/packages/client-runtime/src/newProvider.ts
+@@ -102,3 +102,6 @@ const CHATGPT_OPTION: NewProviderOption = {
+ export const NEW_PROVIDER_DEFINITIONS: ReadonlyArray<ProviderClientDefinition> =
+-  providerClients.definitions.filter(({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER);
++  providerClients.definitions.filter(
++    // Our downloads hold no Cursor SDK (leftOutDrivers.ts in apps/server).
++    ({ driverKind }) => driverKind !== ACP_REGISTRY_DRIVER && driverKind !== "cursor",
++  );
+ 
+diff --git a/packages/provider-cursor/src/client.ts b/packages/provider-cursor/src/client.ts
+index b80349ab8bdba75598432162b8e16ca19380faf7..c21a3b103caf2c780b5657f3a1ee658ee65dfffc 100644
+--- a/packages/provider-cursor/src/client.ts
++++ b/packages/provider-cursor/src/client.ts
+@@ -9,3 +9,2 @@ export const cursorClient = defineProviderClient({
+   modelFamilies: ["Grok "],
+-  acpRegistryAgentIds: ["cursor", "grok-build"],
+   settingsSchema: CursorSettings,
+diff --git a/scripts/lib/fork-left-out.test.ts b/scripts/lib/fork-left-out.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1eb0509689dbaf694dbbab364eda0609dc050a48
+--- /dev/null
++++ b/scripts/lib/fork-left-out.test.ts
+@@ -0,0 +1,132 @@
++// oxlint-disable effecttsgo/node-builtin-import -- fork/left-out.ts runs in build hooks and reads plain folders.
++import * as NodeFS from "node:fs";
++import * as NodeFSP from "node:fs/promises";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import { createPackage } from "@electron/asar";
++import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
++
++import {
++  afterAllArtifactBuild,
++  assertNothingLeftOut,
++  assertNoticedLibnotify,
++  findLeftOut,
++  isLeftOutPackage,
++  withoutUnusedLibraries,
++} from "../../fork/left-out.ts";
++
++let folder = "";
++beforeEach(() => {
++  folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-left-out-test-"));
++});
++afterEach(() => NodeFSP.rm(folder, { recursive: true, force: true }));
++
++const write = (path: string, content = "content") => {
++  const file = NodePath.join(folder, path);
++  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
++  NodeFS.writeFileSync(file, content);
++  return file;
++};
++
++describe("Cursor's SDK", () => {
++  it("is known by its own name and each system's, and nothing else is", () => {
++    expect(["@cursor/sdk", "@cursor/sdk-linux-x64"].every(isLeftOutPackage)).toBe(true);
++    expect(["@cursor/other", "@t3tools/provider-cursor", "node-pty"].some(isLeftOutPackage)).toBe(
++      false,
++    );
++  });
++
++  it.each([
++    ["node_modules/@cursor/sdk/package.json", "", "node_modules/@cursor/sdk"],
++    ["node_modules/@cursor/sdk-linux-x64/bin/rg", "", "node_modules/@cursor/sdk-linux-x64"],
++    ["patches/@cursor__sdk@1.7.0.patch", "", "patches/@cursor__sdk@1.7.0.patch"],
++    ["bin.mjs", 'from "@anysphere/x"', "bin.mjs (holds @anysphere/)"],
++    ["t3", "agent.v1.AgentService", "t3 (holds agent.v1.AgentService)"],
++    ["a.js.map", "../node_modules/@cursor/sdk/a.js", "a.js.map (holds node_modules/@cursor/sdk)"],
++    ["chunk.js", "// .pnpm/@cursor+sdk@1.7.0/a.js", "chunk.js (holds .pnpm/@cursor+sdk)"],
++  ])("is found as %s", (path, content, found) => {
++    write(path, content);
++    write("app/index.js", 'loadCursorSdk("@cursor/sdk")');
++    expect(findLeftOut(folder)).toEqual([found]);
++    expect(() => assertNothingLeftOut(folder)).toThrow(found);
++  });
++
++  it("is found inside an app.asar by its list of files", async () => {
++    write("app/package.json", "{}");
++    const without = NodePath.join(folder, "without/app.asar");
++    await createPackage(NodePath.join(folder, "app"), without);
++    expect(findLeftOut(NodePath.dirname(without))).toEqual([]);
++    write("app/node_modules/@cursor/sdk/package.json", "{}");
++    const withSdk = NodePath.join(folder, "with/app.asar");
++    await createPackage(NodePath.join(folder, "app"), withSdk);
++    expect(findLeftOut(NodePath.dirname(withSdk))).toEqual([
++      'app.asar (holds "@cursor":{"files":)',
++    ]);
++  });
++
++  it("stops the desktop build when an unpacked app holds it, or when there is no app", () => {
++    write("linux-unpacked/resources/app.js");
++    const result = { outDir: folder, artifactPaths: [] };
++    expect(() => afterAllArtifactBuild(result)).toThrow("no app was checked");
++    write("linux-unpacked/resources/app.asar");
++    expect(afterAllArtifactBuild(result)).toEqual([]);
++    write("linux-unpacked/resources/node_modules/@cursor/sdk/package.json");
++    expect(() => afterAllArtifactBuild(result)).toThrow("node_modules/@cursor/sdk");
++  });
++});
++
++describe("the libraries of the AppImage", () => {
++  const libraries = ["libnotify.so.4.0.0", "libindicator3.so.7.0.0", "libXss.so.1.0.0"];
++
++  it("are only libnotify, beside every tool of electron-builder's", () => {
++    write("tools/select-runtime.env");
++    const mksquashfs = write("tools/mksquashfs", "the tool");
++    for (const name of libraries) write(`tools/lib/x64/${name}`);
++    const runtimeLibraries = NodePath.join(folder, "tools/lib/x64");
++    NodeFS.symlinkSync("libnotify.so.4.0.0", NodePath.join(runtimeLibraries, "libnotify.so.4"));
++    const copy = NodePath.join(folder, "copy");
++    withoutUnusedLibraries({ mksquashfs, runtimeLibraries }, copy);
++    expect(NodeFS.readdirSync(copy).sort()).toEqual(["lib", "mksquashfs", "select-runtime.env"]);
++    expect(NodeFS.readFileSync(NodePath.join(copy, "mksquashfs"), "utf8")).toBe("the tool");
++    const kept = NodePath.join(copy, "lib/x64");
++    expect(NodeFS.readdirSync(kept).sort()).toEqual(["libnotify.so.4", "libnotify.so.4.0.0"]);
++    expect(NodeFS.readlinkSync(NodePath.join(kept, "libnotify.so.4"))).toBe("libnotify.so.4.0.0");
++  });
++
++  it("stop the build when electron-builder has no libnotify any more", () => {
++    const mksquashfs = write("tools/mksquashfs");
++    write("tools/lib/x64/libXss.so.1.0.0");
++    const runtimeLibraries = NodePath.join(folder, "tools/lib/x64");
++    expect(() =>
++      withoutUnusedLibraries({ mksquashfs, runtimeLibraries }, NodePath.join(folder, "copy")),
++    ).toThrow("no libnotify any more");
++  });
++
++  it("stop the build when libnotify is another one than the notice names", () => {
++    NodeFS.symlinkSync("libnotify.so.4.0.0", NodePath.join(folder, "libnotify.so.4"));
++    expect(() => assertNoticedLibnotify(folder)).not.toThrow();
++    write("libnotify.so.4.0.0", "another build");
++    expect(() => assertNoticedLibnotify(folder)).toThrow("libnotify.so.4.0.0 is not the libnotify");
++  });
++
++  const finished = ["resources/app.asar", "usr/lib/libnotify.so.4"];
++  it.each([
++    ["holds only libnotify", finished, undefined],
++    ["holds an unwanted one elsewhere", [...finished, "resources/libXss.so.1"], "libXss.so.1"],
++    ["holds an unknown one in usr/lib", [...finished, "usr/lib/libother.so"], "libother.so"],
++    ["has no usr/lib", ["resources/app.asar"], "no usr/lib to check"],
++    ["has no app", ["usr/lib/libnotify.so.4"], "no app was checked"],
++  ])("are looked at in a finished AppImage that %s", (_name, paths, refusal) => {
++    write("linux-unpacked/resources/app.asar");
++    const file = write(
++      "T3.AppImage",
++      '#!/bin/sh\nwhile read -r f; do mkdir -p "$(dirname "squashfs-root/$f")"; : > "squashfs-root/$f"; done < "$0.files"\n',
++    );
++    NodeFS.chmodSync(file, 0o755);
++    write("T3.AppImage.files", paths.map((path) => `${path}\n`).join(""));
++    const build = () => afterAllArtifactBuild({ outDir: folder, artifactPaths: [file] });
++    if (refusal === undefined) expect(build()).toEqual([]);
++    else expect(build).toThrow(refusal);
++  });
++});
+diff --git a/scripts/lib/fork-notices.test.ts b/scripts/lib/fork-notices.test.ts
+index 34359d3e8c091a696f08c92f267002140562b79f..e693c0c9705fc9bc7c96ce5eda0dadc15ffc661d 100644
+--- a/scripts/lib/fork-notices.test.ts
++++ b/scripts/lib/fork-notices.test.ts
+@@ -35,2 +35,3 @@ it.each([
+   "libde265",
++  "libnotify",
+   "Rust crates",
+@@ -45,2 +46,3 @@ it("says so when a text is not the one that is needed", () => {
+   expect(cut("heic-to")).toEqual(["heic-to: no LGPL text", "heic-to: no GPL text"]);
++  expect(cut("libnotify")).toEqual(["libnotify: no LGPL text"]);
+   expect(cut("Rust crates")).toContainEqual(expect.stringMatching(/^Rust crates: serde_json /));
