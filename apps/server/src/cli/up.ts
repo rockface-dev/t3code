@@ -1,3 +1,4 @@
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -145,7 +146,7 @@ const needsRestart = (before: Routes, after: Routes) =>
 const CHOICES = {
   connect: {
     title: "T3 Connect",
-    description: "Your signed-in devices, from anywhere. Direct on the same network.",
+    description: "Your signed-in devices, from anywhere.",
   },
   lan: { title: "Local network", description: "Any device on your LAN or tailnet, with a code." },
 } satisfies Record<Route, { readonly title: string; readonly description: string }>;
@@ -207,9 +208,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? "on · kept from an older install"
           : setup.lan
             ? "on · pairing code only"
-            : setup.connect
-              ? "T3 Connect devices only"
-              : "off",
+            : "off",
     ],
   ];
   const notes = [
@@ -229,7 +228,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
 const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints) =>
   [
     ...(routes.connect
-      ? ["On your other device, sign in to T3 Connect with the same account."]
+      ? [
+          `On your other device, open ${DEFAULT_HOSTED_APP_URL} and sign in to T3 Connect with the same account.`,
+        ]
       : []),
     ...(routes.lan ? [`Run \`${hints.pair}\`. Use the code on your other device.`] : []),
     ...(routes.connect || routes.lan

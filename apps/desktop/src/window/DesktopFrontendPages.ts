@@ -8,11 +8,12 @@ import pickerTemplate from "./frontendPicker.html?raw";
 import unavailableTemplate from "./frontendUnavailable.html?raw";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE =
+  "https://github.com/rockface-dev/t3code/blob/fork/docs/user/custom-frontends.md";
+export const TERMS = "https://github.com/rockface-dev/t3code/blob/fork/LICENSE";
 
 export function pickerHtml(source: string, error?: string) {
-  return renderHtml(pickerTemplate, {
+  return renderHtml(pickerTemplate.replace("<p>__liability__", "<p hidden>__liability__"), {
     locale: escapeHtml(getLocale()),
     origin: PICKER_ORIGIN,
     styles,

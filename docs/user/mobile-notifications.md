@@ -1,5 +1,7 @@
 # Mobile notifications
 
+**Not in this fork yet:** it has no phone app, and the store apps belong to the official project and do not connect to it.
+
 Get push alerts, Live Activities, and home-screen widgets on iOS and Android when agents finish, fail, or need your approval or input.
 
 ## Prerequisites

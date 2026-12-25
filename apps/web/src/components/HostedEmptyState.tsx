@@ -86,9 +86,17 @@ function T3ConnectSteps() {
             <T>Signed in</T>
           </p>
         ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
-            <T>Sign in</T>
-          </Button>
+          <>
+            <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
+              <T>Sign in</T>
+            </Button>
+            <p className="mt-2 text-xs text-muted-foreground">
+              <T>
+                Accounts are by invitation for now. No account? Install T3 Code on your computer and
+                type <code className="font-mono">t3</code>: it works there without one.
+              </T>
+            </p>
+          </>
         )}
       </SetupStep>
       <SetupStep number={2}>

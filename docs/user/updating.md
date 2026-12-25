@@ -33,10 +33,27 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
 | Installed `t3` CLI                  | Run `t3 update <version>` on the host (then `t3 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t3@<version>` and your usual flags.                            |
 | Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
+
+## Go back to the version before
+
+An update can upgrade T3 Code's data, and an older version then refuses it. So copy the data **before** you update. These steps are for Linux, for versions from 0.1.0 on ([older ones](./thread-migration.md)), and for the usual folder `~/.t3`. With `T3CODE_HOME` or `--base-dir`, use that folder everywhere and add `--base-dir <folder>` to `t3 update`.
+
+1. Stop everything that uses the data: `systemctl --user stop t3code` for the background service, the desktop app, a `t3` in a terminal, and T3 Code on computers that connect here over SSH. Keep them closed until you are done.
+2. Copy the data: `mkdir ~/t3-copy-1 && cp -a ~/.t3/userdata ~/t3-copy-1/`. If it says that the folder exists, use `t3-copy-2`, and so on. Go on only if it ends without an error.
+3. Update as usual: `t3 update --yes`, or open the desktop app again and click **Update**.
+
+To go back (not if you took a device or a person off this computer after the copy: the copy would let them in again):
+
+1. Stop everything as above.
+2. Set the newer data aside and put the copy in its place: `mkdir ~/t3-newer-1 && mv ~/.t3/userdata ~/t3-newer-1/ && cp -a ~/t3-copy-1/userdata ~/.t3/`. Put the number of your newest copy in place of `t3-copy-1`. If it ends with an error, start nothing: your copy is still there, and the newer data is in `~/.t3` or in `~/t3-newer-1`.
+3. Background service: `t3 update <old version> --allow-downgrade --yes`. Desktop app: its update replaced the older file, so download the AppImage of the older version again from the [releases page](https://github.com/rockface-dev/t3code/releases). Its file name can be the same in every version. Make it executable with `chmod +x`, and open that one. It soon offers the newer version again: click **Update** only when you want to go forward.
+
+If the older desktop app says "T3 Code could not start" and that it does not support your data, it found the newer data and has changed nothing. Click **Quit** (closing the window is not enough) and do step 2.
+
+T3 Code's own data, such as chats, projects and settings, is then as it was when you made the copy. The files in your projects stay as they are. No copy? Stay on the newer version and [tell us what is wrong](https://github.com/rockface-dev/t3code/issues).
 
 ## Update providers
 
@@ -45,6 +62,8 @@ Open **Settings → Providers** and click **Update** on a provider or **Update a
 Turn on **Automatically update provider CLIs** (**Automatic updates** on mobile) in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
 
 ## Mobile updates
+
+**Not in this fork yet:** it has no phone app, and the store apps belong to the official project and do not connect to it.
 
 - Update connected environments and providers from **Settings → Environments** on mobile. A provider's own page in **Settings → Providers** can also install a recommended version and copy the update command, and **Update all** at the top of **Providers** updates every provider that is behind on the environments you have selected. It leaves out environments you can only view and installations T3 Code can't update itself, and it is hidden while a project is selected.
 - Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
@@ -57,13 +76,13 @@ Turn on **Automatically update provider CLIs** (**Automatic updates** on mobile)
 - **Update refused: run the command from the refusal on the server machine**: A background service last started by an older version may roll an update back when its database upgrade takes long. After an earlier timeout, or with a large database, the server refuses the update from the app and keeps running. Update on the host once instead, in a terminal outside T3 Code, since stopping the service closes T3 Code's terminals. It has no time limit but makes no backup, and the server is down until the upgrade ends. On Linux:
   1. Stop the service: `systemctl --user stop t3code`.
   2. Copy the database file that the message names, with any `-wal` and `-shm` files beside it. For the default T3 home: `mkdir -m 700 ~/t3-backup && cp ~/.t3/userdata/statev2.sqlite* ~/t3-backup/`. Versions before 0.1.0 use `state.sqlite` instead of `statev2.sqlite`.
-  3. Run the command from the message (`t3 update --yes --base-dir <T3 home>`). It returns right away and the service finishes the upgrade; follow "Upgrading database (N of M)" in `userdata/logs/boot-service.log` in that T3 home. If the upgrade is interrupted, finished steps are kept and only the interrupted one starts over. Later updates can run from the app again, however long the database upgrade takes.
+  3. Run the command from the message (`t3 update --yes --base-dir <T3 home>`). After two minutes it may say that the server did not answer: leave it, the service finishes the upgrade. Follow "Upgrading database (N of M)" in `userdata/logs/boot-service.log` in that T3 home. If the upgrade is interrupted, finished steps are kept and only the interrupted one starts over. Later updates can run from the app again, however long the database upgrade takes.
 - **macOS Alpha → Beta**: Open `/Applications/T3 Code (Beta).app` manually and re-pin it to the Dock.
 - **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.
 
 ### Update refused: old service launcher
 
-An app update replaces the server process, but an older background service launcher keeps running until the service restarts. Launchers from before `0.1.17-nightly.20261217.6373` (or launchers whose version cannot be verified) can damage the database if an update rolls back, so T3 Code refuses the remote update and leaves everything running unchanged.
+An app update replaces the server process, but an older background service launcher keeps running until the service restarts. Launchers from before `0.1.17-nightly.20261217.901902` (or launchers whose version cannot be verified) can damage the database if an update rolls back, so T3 Code refuses the remote update and leaves everything running unchanged.
 
 #### If the error gives a `t3 service restart` command
 

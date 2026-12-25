@@ -24,7 +24,7 @@ export function PairingPendingSurface() {
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={gt`Pairing with this environment`}
+        title={gt`Pairing with the computer that runs T3 Code`}
         description={gt`Validating the pairing link and preparing your session.`}
       />
     </StandalonePage>
@@ -92,7 +92,7 @@ export function PairingRouteSurface({
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={gt`Pair with this environment`}
+        title={gt`Pair with the computer that runs T3 Code`}
         description={describeAuthGate(auth.bootstrapMethods, messages)}
       />
 
@@ -167,10 +167,10 @@ export function HostedPairingRouteSurface() {
   );
   const [message, setMessage] = useState(() =>
     origin
-      ? m(msg("This link adds a backend to this browser. Continue only if you trust it."))
+      ? m(msg("This link adds a computer to this browser. Continue only if you trust it."))
       : request
-        ? m(msg("This pairing link has an invalid backend host."))
-        : m(msg("This pairing link is missing its backend host or token.")),
+        ? m(msg("This pairing link has an invalid computer address."))
+        : m(msg("This pairing link is missing its computer address or token.")),
   );
   const [canRetry, setCanRetry] = useState(false);
   // Nothing is sent to the link's host until the user confirms.
@@ -180,7 +180,7 @@ export function HostedPairingRouteSurface() {
   const submitHostedPairingRequest = async () => {
     if (!request) {
       setStatus("error");
-      setMessage(gt`This pairing link is missing its backend host or token.`);
+      setMessage(gt`This pairing link is missing its computer address or token.`);
       setCanRetry(false);
       return;
     }
@@ -195,7 +195,7 @@ export function HostedPairingRouteSurface() {
     }
 
     setStatus("pairing");
-    setMessage(gt`Connecting to this backend.`);
+    setMessage(gt`Connecting to this computer.`);
     setCanRetry(false);
     tokenSubmittedRef.current = true;
     stripPairingTokenFromUrl();
@@ -218,7 +218,7 @@ export function HostedPairingRouteSurface() {
     setStatus("error");
     setCanRetry(true);
     setMessage(
-      gt`${{ error: errorMessageFromUnknown(squashAtomCommandFailure(result), m) }} If the backend accepted this one-time token, request a new pairing link before retrying.`,
+      gt`${{ error: errorMessageFromUnknown(squashAtomCommandFailure(result), m) }} If the computer accepted this one-time token, request a new pairing link before retrying.`,
     );
   };
 
@@ -227,14 +227,14 @@ export function HostedPairingRouteSurface() {
       <StandalonePageHeader
         title={
           status === "paired"
-            ? gt`Backend paired`
+            ? gt`Computer paired`
             : status === "error"
               ? gt`Pairing failed`
               : status === "confirm"
-                ? gt`Add this backend?`
-                : gt`Pairing backend`
+                ? gt`Add this computer?`
+                : gt`Pairing with the computer`
         }
-        description={message}
+        description={<span role="status">{message}</span>}
       />
 
       {request ? (
@@ -252,8 +252,9 @@ export function HostedPairingRouteSurface() {
         <Alert variant="error" className="mt-5">
           <AlertDescription>
             <T>
-              Verify the backend is reachable from this browser, supports CORS for hosted clients,
-              and is served over HTTPS when opening this page from HTTPS.
+              Check that the computer is on, that T3 Code runs on it, and that this browser can
+              reach its address. If the address of this page starts with https, the computer's
+              address must too.
             </T>
           </AlertDescription>
         </Alert>
@@ -263,7 +264,7 @@ export function HostedPairingRouteSurface() {
         {status === "confirm" ? (
           <>
             <Button size="sm" onClick={() => void submitHostedPairingRequest()}>
-              <T>Add backend</T>
+              <T>Add computer</T>
             </Button>
             <Button
               size="sm"
@@ -312,11 +313,11 @@ function describeAuthGate(
 ): string {
   if (bootstrapMethods.includes("desktop-bootstrap")) {
     return resolve(
-      msg("This environment expects a trusted pairing credential before the app can connect."),
+      msg("The computer lets this app connect only after you enter a pairing token or secret."),
     );
   }
 
-  return resolve(msg("Enter a pairing token to start a session with this environment."));
+  return resolve(msg("Enter a pairing token to connect to that computer."));
 }
 
 function describeSupportedMethods(
@@ -329,7 +330,7 @@ function describeSupportedMethods(
   ) {
     return resolve(
       msg(
-        "Desktop-managed pairing and one-time pairing tokens are both accepted for this environment.",
+        "No token? Create a pairing link in the desktop app on that computer, or type t3 pair in a terminal there.",
       ),
     );
   }
@@ -337,14 +338,14 @@ function describeSupportedMethods(
   if (bootstrapMethods.includes("desktop-bootstrap")) {
     return resolve(
       msg(
-        "This environment is desktop-managed. Open it from the desktop app or paste a bootstrap credential if one was issued explicitly.",
+        "The desktop app manages T3 Code on that computer. Open it there, or paste a pairing secret if you were given one.",
       ),
     );
   }
 
   return resolve(
     msg(
-      "This environment accepts one-time pairing tokens. Pairing links can open this page directly, or you can paste the token here.",
+      "No token? Type t3 pair in a terminal on that computer. It prints a link that opens this page, and the token to paste here.",
     ),
   );
 }

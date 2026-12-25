@@ -1,6 +1,6 @@
 # Grok Build
 
-Run Grok Build locally in T3 Code through the bundled Cursor SDK.
+This build does not include Grok Build: the license of the Cursor SDK does not let us ship it. Add Grok Build or Cursor from the [ACP Registry](./providers-acp.md) instead. The rest of this page is about builds that hold the SDK.
 
 ## Prerequisites and sign-in
 

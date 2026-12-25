@@ -28,9 +28,9 @@ If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add t
 
 ## Local network access
 
-With T3 Connect on, your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through T3 Connect otherwise. There is nothing to turn on. A Linux virtual machine opens only Tailscale by itself, because its other network can belong to a hosting provider. If it is on your own LAN, run `t3 up --lan`. Direct connections use plain HTTP, so on a network you don't trust, add `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3 Connect. Hosted `app.t3.codes` always uses T3 Connect.
+Unless you open it, the service answers on this computer only. With T3 Connect on, your signed-in devices reach it through T3 Connect. Hosted `app.shipdifferent.dev` always uses T3 Connect.
 
-To pair devices over your LAN or tailnet without T3 Connect, run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`), or `t3 up --no-lan` to stop. `T3CODE_HOST` overrides `T3CODE_LAN`.
+To let devices on your LAN or tailnet connect directly, run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`), or `t3 up --no-lan` to stop. Direct connections use plain HTTP, so others on that network can read them: turn this on only on a network you trust. A service from before this setting existed stays open to the network until you choose; `t3 status` shows it. `T3CODE_HOST` overrides `T3CODE_LAN`, and Tailscale Serve stays on if you set it up.
 
 ## Configure the service environment
 

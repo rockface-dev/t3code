@@ -1,7 +1,8 @@
 # Security
 
-Report vulnerabilities to [security@t3.codes](mailto:security@t3.codes). The
-[security policy](.github/SECURITY.md) covers disclosure and safe harbor.
+Found a security problem in this fork or its servers (shipdifferent.dev)? Report it privately with
+**Report a vulnerability** on this repository's **Security and quality** tab. Please do not open a
+public issue. Problems in the official T3 Code go to security@t3.codes.
 
 The rest of this file is for agents and maintainers auditing T3 Code or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
@@ -86,9 +87,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   all others" removes them.
 - `filesystem:read` reads anything the server's OS user can read, including
   paths outside projects.
-- Plain HTTP on a LAN or tailnet. T3 Connect devices use it when they can reach
-  the host on a private network, unless `T3CODE_HOST` keeps the server on
-  loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
+- Plain HTTP on a LAN or tailnet. T3 Connect devices use it only when
+  `--lan`, `T3CODE_LAN=true` or the desktop app's network access opened the
+  host to it; an older service, a host you set and Tailscale Serve stay as they
+  are. DPoP protects their credentials there, not the traffic. `t3 serve`
   warns when advertising a non-loopback HTTP address. The iOS app allows
   arbitrary loads so it can reach these addresses.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer

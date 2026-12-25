@@ -1,3 +1,4 @@
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { hostRequestCode } from "@t3tools/shared/hostRequest";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Console from "effect/Console";
@@ -143,7 +144,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
           `  Verification code  ${codeOf(record)}`,
           `  Expires            ${record.expiresAt}`,
           "",
-          "On a device signed in to that account, open T3 Connect, check that the code matches, and add the machine.",
+          `On a computer or phone signed in to that account, open ${DEFAULT_HOSTED_APP_URL}/settings/connections. Under "Machines waiting to join", check that the code matches and select "Add machine".`,
           "It connects by itself after approval, even after a restart. This command can exit now.",
           service,
           `Check: \`${statusCommand}\``,

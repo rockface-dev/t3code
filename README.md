@@ -1,6 +1,8 @@
 > [!IMPORTANT]
 > **This is an unofficial fork** based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The official project is [pingdotgg/t3code](https://github.com/pingdotgg/t3code). What this fork changes is described in [fork/README.md](./fork/README.md).
 >
+> **Do not install this on a computer where you use the official T3 Code app.** It opens the same data folder (`~/.t3`) and upgrades the data in it, and the official app then refuses that data until a release of its own has caught up.
+>
 > **To use this fork, stop reading here.** It runs on Linux (x64) only: [install it](./docs/user/install.md) or take a file from [releases](https://github.com/rockface-dev/t3code/releases). Everything below is the official project's own README, kept as it is. Its downloads, store apps, package managers and Discord belong to the official project, not to this fork.
 
 <p align="center">
