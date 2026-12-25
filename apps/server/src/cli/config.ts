@@ -487,7 +487,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
-    ...(loopbackByDefault ? { loopbackByDefault } : {}),
+    // The local network opens only when asked: T3 Connect alone does not open it.
+    ...(loopbackByDefault && Option.contains(lan, true) ? { loopbackByDefault } : {}),
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
