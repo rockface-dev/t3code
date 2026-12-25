@@ -33,6 +33,7 @@ it.each([
   "@breezystack/lamejs",
   "libheif",
   "libde265",
+  "libnotify",
   "Rust crates",
 ])("says so when %s has no entry", (name) => {
   const others = entries.filter((entry) => entry.name !== name);
@@ -43,6 +44,7 @@ it("says so when a text is not the one that is needed", () => {
   const cut = (name: string) => missingNotices(withText(name, "MIT"), root, null);
   expect(cut("T3 Code")).toEqual(["T3 Code: the text is not this repository's LICENSE"]);
   expect(cut("heic-to")).toEqual(["heic-to: no LGPL text", "heic-to: no GPL text"]);
+  expect(cut("libnotify")).toEqual(["libnotify: no LGPL text"]);
   expect(cut("Rust crates")).toContainEqual(expect.stringMatching(/^Rust crates: serde_json /));
   expect(missingNotices(entries, root, "Node.js, a later licence")).toEqual([
     "Node.js: the text is not the one the Node.js that builds this carries",

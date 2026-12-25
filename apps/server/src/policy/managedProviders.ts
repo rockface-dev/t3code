@@ -29,6 +29,8 @@ import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
+import { leftOutDriverReason } from "../provider/leftOutDrivers.ts";
+
 interface KnownDriver {
   readonly label: string;
   readonly configFields: ReadonlySet<string>;
@@ -134,7 +136,7 @@ export interface ManagedProviders {
 }
 
 export const unmanagedProviders: ManagedProviders = {
-  isDriverAllowed: () => true,
+  isDriverAllowed: (driver) => leftOutDriverReason(driver) === undefined,
   applyLimits: (settings) => settings,
   vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
   lockedInstanceFields: {},
@@ -142,14 +144,14 @@ export const unmanagedProviders: ManagedProviders = {
 
 const labelFor = (driver: ProviderDriverKind) => KNOWN_DRIVERS.get(driver)?.label ?? driver;
 
-/** Why the policy clients were told about keeps `driver` from running, or undefined when it may run. */
+/** Why the policy clients were told about, or this build, keeps `driver` from running, if one does. */
 export const disallowedDriverReason = (
   summary: ManagedPolicySummary | undefined,
   driver: ProviderDriverKind,
 ): string | undefined => {
   const allowed = summary?.limits?.providers?.allowedDrivers;
   return allowed === undefined || allowed.includes(driver)
-    ? undefined
+    ? leftOutDriverReason(driver)
     : disallowedProviderMessage(summary?.organization, labelFor(driver));
 };
 
